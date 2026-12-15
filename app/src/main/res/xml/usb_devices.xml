@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- chips MacroSilicon MS91xx (mesma lista do UsbMonitor.IDS), em decimal -->
+<resources>
+    <usb-device vendor-id="21325" product-id="24609" /> <!-- 534d:6021 -->
+    <usb-device vendor-id="21325" product-id="2081" />  <!-- 534d:0821 -->
+    <usb-device vendor-id="13407" product-id="37170" /> <!-- 345f:9132 -->
+    <usb-device vendor-id="13407" product-id="37171" /> <!-- 345f:9133 -->
+    <usb-device vendor-id="13407" product-id="37173" /> <!-- 345f:9135 -->
+</resources>

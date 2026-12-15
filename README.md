@@ -20,3 +20,19 @@ Toques no vídeo do receptor são enviados ao tablet, seja no monitor touch ou n
 2. No Android 13 ou mais novo, com APK instalado fora da loja, a opção aparece bloqueada. Para liberar: Configurações > Apps > TelaPonte > ⋮ > **Permitir configurações restritas**.
 
 Toque, toque longo, arrastar e gestos com vários dedos, como pinça e rotação, funcionam em tempo real (até 20 dedos).
+
+## Monitor ou adaptador USB "MS Display" (MacroSilicon)
+Alguns monitores portáteis e adaptadores USB→HDMI trazem um chip MacroSilicon MS91xx (IDs USB `534d:6021`, `534d:0821`, `345f:9132`, `345f:9133`, `345f:9135`). Esse chip recebe pixels pelo USB, sem saída de vídeo do celular. O TelaPonte conversa direto com ele, usando o protocolo do driver aberto [rhgndf/ms912x](https://github.com/rhgndf/ms912x):
+
+- **Receptor:** um celular com o monitor/adaptador no USB, em **Receber tela**, manda o vídeo do tablet para o monitor.
+- **Direto:** o próprio tablet ligado no monitor/adaptador, em **Mostrar no monitor USB (cabo)**, sem Wi-Fi.
+
+Para ser mais rápido e mostrar a tela inteira:
+- Lê a resolução nativa do monitor (EDID) e escolhe um modo do chip com a mesma proporção. O Android encaixa a tela com faixas pretas, sem cortar.
+- Envia só o retângulo que mudou. Em USB 2.0 a tela inteira em 1080p dá cerca de 8 quadros/s; partes pequenas vão bem mais rápido.
+- "Monitor USB nítido" usa a resolução nativa; desligado (padrão), usa no máximo 1280 de largura, mais fluido.
+
+Feche o app MS Display antes, pois só um app pode usar o USB por vez.
+Para conferir o chip, ligue o monitor/adaptador num PC Linux e rode `lsusb`.
+
+Testes da lógica (modo, cores, retângulo): `./gradlew testDebugUnitTest`

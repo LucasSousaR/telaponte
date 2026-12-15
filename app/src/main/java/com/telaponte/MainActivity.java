@@ -13,6 +13,19 @@ import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbManager;
+import android.media.Image;
+import android.media.MediaCodecInfo;
+import android.widget.Switch;
+import android.widget.Toast;
 import android.provider.Settings;
 import android.util.Patterns;
 import android.view.Display;
@@ -49,7 +62,7 @@ import java.util.concurrent.Executors;
  *    e devolve os toques para o tablet.
  */
 public class MainActivity extends Activity {
-    private static final int REQ_CAPTURE = 1;
+    private static final int REQ_CAPTURE = 1, REQ_CAPTURE_USB = 2;
 
     private EditText ipField;
     private Button sendBtn;
@@ -67,6 +80,7 @@ public class MainActivity extends Activity {
     private SurfaceView video;
     private View waiting;
     private TextView status;
+    private volatile UsbMonitor usb;       // monitor/adaptador USB MacroSilicon, se houver
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -90,7 +104,13 @@ public class MainActivity extends Activity {
             if (TouchService.instance == null) startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         });
 
+        Switch sharp = findViewById(R.id.sharp);
+        sharp.setChecked(getPreferences(MODE_PRIVATE).getBoolean("sharp", false));
+        sharp.setOnCheckedChangeListener((v, on) -> getPreferences(MODE_PRIVATE).edit().putBoolean("sharp", on).apply());
+
         findViewById(R.id.recv).setOnClickListener(v -> startReceiver());
+
+        findViewById(R.id.local).setOnClickListener(v -> startLocal());
     }
 
     @Override protected void onResume() {
@@ -125,31 +145,56 @@ public class MainActivity extends Activity {
             return;
         }
         getPreferences(MODE_PRIVATE).edit().putString("ip", ip).apply();
+        startActivityForResult(captureIntent(), REQ_CAPTURE);
+    }
+
+    /** Este aparelho ligado direto no monitor/adaptador USB: espelha a própria tela, sem Wi-Fi. */
+    private void startLocal() {
+        if (SendService.running) { toggleSend(); return; }
+        UsbManager um = getSystemService(UsbManager.class);
+        UsbDevice dev = UsbMonitor.find(um);
+        if (dev == null) {
+            Toast.makeText(this, "Nenhum monitor/adaptador USB compatível (MacroSilicon) conectado", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!um.hasPermission(dev)) { askUsbPermission(um, dev, this::startLocal); return; }
+        startActivityForResult(captureIntent(), REQ_CAPTURE_USB);
+    }
+
+    private Intent captureIntent() {
         MediaProjectionManager mpm = getSystemService(MediaProjectionManager.class);
         // Android 14+: já pede a tela inteira (sem cair em "compartilhar um app")
-        startActivityForResult(Build.VERSION.SDK_INT >= 34
+        return Build.VERSION.SDK_INT >= 34
                 ? mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-                : mpm.createScreenCaptureIntent(), REQ_CAPTURE);
+                : mpm.createScreenCaptureIntent();
     }
 
     @Override protected void onActivityResult(int req, int result, Intent data) {
-        if (req != REQ_CAPTURE || result != RESULT_OK) return;
-        startForegroundService(new Intent(this, SendService.class)
-                .putExtra("code", result).putExtra("data", data)
-                .putExtra("host", ipField.getText().toString().trim()));
+        if ((req != REQ_CAPTURE && req != REQ_CAPTURE_USB) || result != RESULT_OK) return;
+        Intent i = new Intent(this, SendService.class).putExtra("code", result).putExtra("data", data)
+                .putExtra("sharp", getPreferences(MODE_PRIVATE).getBoolean("sharp", false));
+        if (req == REQ_CAPTURE) i.putExtra("host", ipField.getText().toString().trim()); // sem host = USB local
+        startForegroundService(i);
         moveTaskToBack(true); // sai da frente para transmitir o resto do tablet
     }
 
     // ---------------- Receptor ----------------
 
     private void startReceiver() {
+        UsbManager um = getSystemService(UsbManager.class);
+        UsbDevice dev = UsbMonitor.find(um);
+        if (dev != null && !um.hasPermission(dev)) {
+            askUsbPermission(um, dev, this::startReceiver);
+            return;
+        }
+        boolean sharp = getPreferences(MODE_PRIVATE).getBoolean("sharp", false);
         sendBtn = null;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         // Se o monitor portátil aparece como tela separada (DeX, Motorola Ready For, etc.), usa ele.
         Display[] ext = getSystemService(DisplayManager.class).getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
         View root;
-        if (ext.length > 0) {
+        if (dev == null && ext.length > 0) {
             presentation = new Presentation(this, ext[0]);
             root = LayoutInflater.from(presentation.getContext()).inflate(R.layout.receiver, null);
             presentation.setContentView(root);
@@ -159,7 +204,7 @@ public class MainActivity extends Activity {
             ((TextView) findViewById(R.id.monIp)).setText("No tablet, use o IP " + localIp());
             findViewById(R.id.end).setOnClickListener(v -> finish());
         } else {
-            // Sem tela separada: o celular espelha para o monitor, então ocupa a tela toda em paisagem.
+            // Sem tela separada: o celular espelha para o monitor (ou o monitor é USB), ocupa a tela toda em paisagem.
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
             getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
                     | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
@@ -179,7 +224,10 @@ public class MainActivity extends Activity {
         pulse.setRepeatMode(ValueAnimator.REVERSE);
         pulse.start();
 
-        video.setOnTouchListener((v, e) -> {
+        // Monitor USB: o vídeo vai pelo USB; a tela do celular (e o touch do monitor, que chega ao celular)
+        // vira área de toque inteira, que corresponde ao monitor inteiro.
+        View touchArea = dev != null ? box : video;
+        touchArea.setOnTouchListener((v, e) -> {
             float w = v.getWidth(), h = v.getHeight();
             int i = e.getActionIndex();
             switch (e.getActionMasked()) {
@@ -201,6 +249,22 @@ public class MainActivity extends Activity {
             return true;
         });
 
+        if (dev != null) {
+            video.setVisibility(View.GONE);
+            status.setText("Ligando o monitor USB…");
+            new Thread(() -> {
+                try {
+                    usb = new UsbMonitor(um, dev, sharp);
+                    usb.onLost = () -> runOnUiThread(() -> status.setText("Monitor USB desconectado"));
+                } catch (Exception e) {
+                    runOnUiThread(() -> status.setText("Monitor USB: " + e.getMessage()));
+                    return;
+                }
+                serve(null);
+            }).start();
+            return;
+        }
+
         video.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder h) { new Thread(() -> serve(h)).start(); }
             @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) {}
@@ -212,10 +276,19 @@ public class MainActivity extends Activity {
         try (ServerSocket ss = new ServerSocket(SendService.PORT)) {
             server = ss;
             while (!ss.isClosed()) {
+                UsbMonitor u = usb;
+                if (u != null) {
+                    u.submit(waitingFrame(u.w, u.h));
+                    runOnUiThread(() -> status.setText("Monitor USB pronto (" + u.w + "×" + u.h + ") · aguardando o tablet…"));
+                }
                 try (Socket s = ss.accept()) {
                     client = s;
                     s.setTcpNoDelay(true);
-                    touchOut = new DataOutputStream(s.getOutputStream());
+                    DataOutputStream o = new DataOutputStream(s.getOutputStream());
+                    o.writeInt(u != null ? u.w : 0); // tamanho desejado; 0 = o do tablet
+                    o.writeInt(u != null ? u.h : 0);
+                    o.flush();
+                    touchOut = o;
                     play(new DataInputStream(new BufferedInputStream(s.getInputStream(), 1 << 16)), holder);
                 } catch (Exception e) {
                     // tablet desconectou: volta a esperar
@@ -233,7 +306,9 @@ public class MainActivity extends Activity {
 
     private void play(DataInputStream in, SurfaceHolder holder) throws Exception {
         int w = in.readInt(), h = in.readInt();
+        UsbMonitor u = usb;
         runOnUiThread(() -> {
+            if (u != null) { status.setText("Transmitindo no monitor USB (" + w + "×" + h + ")"); return; }
             waiting.setVisibility(View.GONE);
             float s = Math.min((float) box.getWidth() / w, (float) box.getHeight() / h); // letterbox
             video.setLayoutParams(new FrameLayout.LayoutParams((int) (w * s), (int) (h * s), Gravity.CENTER));
@@ -242,7 +317,8 @@ public class MainActivity extends Activity {
         MediaFormat f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h);
         f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, w * h);
         MediaCodec dec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
-        dec.configure(f, holder.getSurface(), null, 0);
+        if (u != null) f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
+        dec.configure(f, u != null ? null : holder.getSurface(), null, 0); // USB: quadros em YUV na memória
         dec.start();
         MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
         byte[] buf = new byte[w * h];
@@ -252,12 +328,12 @@ public class MainActivity extends Activity {
                 if (len < 0 || len > buf.length) throw new IllegalStateException("frame inválido: " + len);
                 in.readFully(buf, 0, len);
                 int idx;
-                while ((idx = dec.dequeueInputBuffer(10_000)) < 0) drain(dec, bi);
+                while ((idx = dec.dequeueInputBuffer(10_000)) < 0) drain(dec, bi, u);
                 ByteBuffer ib = dec.getInputBuffer(idx);
                 ib.clear();
                 ib.put(buf, 0, len);
                 dec.queueInputBuffer(idx, 0, len, System.nanoTime() / 1000, flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG);
-                drain(dec, bi);
+                drain(dec, bi, u);
             }
         } finally {
             try { dec.stop(); } catch (Exception ignored) {}
@@ -265,9 +341,55 @@ public class MainActivity extends Activity {
         }
     }
 
-    private static void drain(MediaCodec dec, MediaCodec.BufferInfo bi) {
+    private static void drain(MediaCodec dec, MediaCodec.BufferInfo bi, UsbMonitor u) {
         int o;
-        while ((o = dec.dequeueOutputBuffer(bi, 0)) >= 0) dec.releaseOutputBuffer(o, true); // mostra já, sem buffer
+        while ((o = dec.dequeueOutputBuffer(bi, 0)) >= 0) {
+            if (u != null) {
+                Image img = dec.getOutputImage(o);
+                if (img != null) { u.submit(img); img.close(); }
+            }
+            dec.releaseOutputBuffer(o, u == null); // Surface: mostra já, sem buffer
+        }
+    }
+
+    /** Tela de espera desenhada para o monitor USB (ele não mostra as Views do Android). */
+    private static int[] waitingFrame(int w, int h) {
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        c.drawColor(0xFF0B0E14);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setTextAlign(Paint.Align.CENTER);
+        p.setColor(0xFF8A93A6);
+        p.setTextSize(h * 0.045f);
+        c.drawText("Aguardando o tablet…", w / 2f, h * 0.36f, p);
+        p.setColor(0xFFF2F4F8);
+        p.setTextSize(h * 0.14f);
+        p.setFakeBoldText(true);
+        c.drawText(localIp(), w / 2f, h * 0.55f, p);
+        p.setColor(0xFF8A93A6);
+        p.setTextSize(h * 0.04f);
+        p.setFakeBoldText(false);
+        c.drawText("No tablet: abra o TelaPonte → digite este IP → Iniciar transmissão", w / 2f, h * 0.68f, p);
+        int[] px = new int[w * h];
+        bmp.getPixels(px, 0, w, 0, 0, w, h);
+        bmp.recycle();
+        return px;
+    }
+
+    private void askUsbPermission(UsbManager um, UsbDevice dev, Runnable onGranted) {
+        String action = getPackageName() + ".USB_PERMISSION";
+        BroadcastReceiver r = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                unregisterReceiver(this);
+                if (um.hasPermission(dev)) onGranted.run();
+                else Toast.makeText(c, "Sem permissão, o monitor USB não pode ser usado", Toast.LENGTH_LONG).show();
+            }
+        };
+        IntentFilter f = new IntentFilter(action);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(r, f);
+        um.requestPermission(dev, PendingIntent.getBroadcast(this, 0, new Intent(action).setPackage(getPackageName()),
+                Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0)); // o sistema precisa preencher extras
     }
 
     private void sendTouch(int action, int id, float x, float y) {
@@ -293,6 +415,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         closeSockets();
+        if (usb != null) usb.close();
         if (presentation != null) presentation.dismiss();
         super.onDestroy();
     }
