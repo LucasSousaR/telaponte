@@ -3,6 +3,7 @@ package com.telaponte;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
@@ -36,17 +37,30 @@ public class SendService extends Service {
     static final int MAX_SIDE = 1920;       // ajuste: 1280 se o Wi-Fi/aparelho engasgar
     static final int BITRATE = 6_000_000;   // ajuste: 3-10 Mbps conforme qualidade do Wi-Fi
 
-    private volatile boolean running;
+    static volatile boolean running; // lido pela tela inicial
     private final Handler main = new Handler(Looper.getMainLooper());
 
     @Override public IBinder onBind(Intent i) { return null; }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if ("stop".equals(intent.getAction())) { // botão "Parar" da notificação
+            running = false;
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("tx", "Transmissão", NotificationManager.IMPORTANCE_LOW));
         Notification n = new Notification.Builder(this, "tx")
                 .setContentTitle("TelaPonte transmitindo")
-                .setSmallIcon(android.R.drawable.ic_menu_share).build();
+                .setContentText("Toque para abrir · a tela está indo para o monitor")
+                .setSmallIcon(android.R.drawable.ic_menu_share)
+                .setOngoing(true)
+                .setContentIntent(PendingIntent.getActivity(this, 0,
+                        new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
+                .addAction(new Notification.Action.Builder(null, "Parar",
+                        PendingIntent.getService(this, 1, new Intent(this, SendService.class).setAction("stop"),
+                                PendingIntent.FLAG_IMMUTABLE)).build())
+                .build();
         // Android 14+: startForeground ANTES de getMediaProjection
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
 
@@ -133,6 +147,7 @@ public class SendService extends Service {
         } finally {
             if (vd != null) vd.release();
             if (enc != null) { try { enc.stop(); } catch (Exception ignored) {} enc.release(); }
+            running = false;
             mp.stop();
             stopSelf();
         }

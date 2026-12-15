@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:padding="24dp"
+       >
+
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="TelaPonte" android:textColor="@color/text" android:textSize="32sp"
+            android:textStyle="bold" android:layout_marginTop="8dp" />
+        <TextView style="@style/Body" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Leve a tela do tablet para o monitor portátil pelo Wi-Fi." />
+
+        <TextView android:id="@+id/myIp" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp" android:background="@drawable/chip"
+            android:paddingHorizontal="14dp" android:paddingVertical="8dp"
+            android:textColor="@color/text" android:textSize="14sp" />
+
+        <!-- Tablet -->
+        <LinearLayout style="@style/Card">
+            <TextView style="@style/Title" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="📱  Este é o tablet" />
+            <TextView style="@style/Body" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" android:text="Digite o IP que aparece no monitor e comece a transmitir." />
+
+            <EditText android:id="@+id/ip" android:layout_width="match_parent" android:layout_height="56dp"
+                android:layout_marginTop="16dp" android:background="@drawable/field"
+                android:paddingHorizontal="16dp" android:hint="IP do receptor · ex: 192.168.0.20"
+                android:textColor="@color/text" android:textColorHint="@color/muted"
+                android:inputType="textUri" android:imeOptions="actionGo" android:singleLine="true" />
+
+            <Button android:id="@+id/send" style="@style/Btn" android:layout_marginTop="12dp"
+                android:background="@drawable/btn_primary" android:text="Iniciar transmissão" />
+
+            <LinearLayout android:id="@+id/touchRow" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="16dp" android:gravity="center_vertical" android:orientation="horizontal"
+                android:background="@drawable/field" android:padding="14dp">
+                <View android:id="@+id/touchDot" android:layout_width="10dp" android:layout_height="10dp"
+                    android:background="@drawable/dot" />
+                <TextView android:id="@+id/touchText" style="@style/Body" android:layout_width="0dp"
+                    android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" />
+                <TextView android:id="@+id/touchAction" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:textColor="@color/accent" android:textStyle="bold" android:textSize="14sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Celular no monitor -->
+        <LinearLayout style="@style/Card">
+            <TextView style="@style/Title" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="🖥️  Este está ligado ao monitor" />
+            <TextView style="@style/Body" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" android:text="Mostra a tela do tablet aqui ou no monitor conectado. Toques no vídeo controlam o tablet." />
+            <Button android:id="@+id/recv" style="@style/Btn" android:layout_marginTop="16dp"
+                android:background="@drawable/btn_outline" android:text="Receber tela" />
+        </LinearLayout>
+
+        <TextView style="@style/Body" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="20dp" android:gravity="center" android:textSize="12sp"
+            android:text="Os dois aparelhos precisam estar na mesma rede Wi-Fi." />
+    </LinearLayout>
+</ScrollView>

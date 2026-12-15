@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/box" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="#000000">
+
+    <SurfaceView android:id="@+id/video" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:layout_gravity="center" />
+
+    <LinearLayout android:id="@+id/waiting" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:background="@color/bg" android:gravity="center" android:orientation="vertical" android:padding="32dp">
+        <View android:id="@+id/pulse" android:layout_width="14dp" android:layout_height="14dp"
+            android:background="@drawable/dot" android:backgroundTint="@color/accent" />
+        <TextView android:id="@+id/status" style="@style/Body" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp" android:textSize="18sp" android:text="Aguardando o tablet…" />
+        <TextView android:id="@+id/bigIp" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:textColor="@color/text" android:textSize="56sp"
+            android:textStyle="bold" android:fontFamily="monospace" />
+        <TextView style="@style/Body" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp" android:gravity="center" android:textSize="16sp"
+            android:text="No tablet: abra o TelaPonte → digite este IP → Iniciar transmissão" />
+    </LinearLayout>
+</FrameLayout>

@@ -19,4 +19,4 @@ Toques no vídeo do receptor são enviados ao tablet, seja no monitor touch ou n
 1. No tablet, toque em **Ativar controle por toque** e ligue "TelaPonte (controle por toque)" em Acessibilidade.
 2. No Android 13 ou mais novo, com APK instalado fora da loja, a opção aparece bloqueada. Para liberar: Configurações > Apps > TelaPonte > ⋮ > **Permitir configurações restritas**.
 
-Toque, toque longo e deslizar funcionam. O movimento de arrastar só é aplicado quando o dedo sai da tela.
+Toque, toque longo e arrastar funcionam em tempo real. Gestos com vários dedos, como pinça, ainda não.
