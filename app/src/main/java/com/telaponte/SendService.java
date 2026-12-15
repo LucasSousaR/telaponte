@@ -77,16 +77,16 @@ public class SendService extends Service {
 
     @Override public void onDestroy() { running = false; }
 
-    /** Caminho de volta: [byte ação][float x][float y] com x,y de 0 a 1. */
+    /** Caminho de volta: [byte ação][byte dedo][float x][float y] com x,y de 0 a 1. */
     private void readTouches(DataInputStream in) {
         new Thread(() -> {
             try {
                 while (true) {
-                    int a = in.readByte();
+                    int a = in.readByte(), id = in.readByte();
                     float x = in.readFloat(), y = in.readFloat();
                     main.post(() -> {
                         TouchService t = TouchService.instance;
-                        if (t != null) t.touch(a, x, y);
+                        if (t != null) t.touch(a, id, x, y);
                     });
                 }
             } catch (Exception ignored) {

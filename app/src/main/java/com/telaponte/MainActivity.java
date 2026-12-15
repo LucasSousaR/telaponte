@@ -9,7 +9,9 @@ import android.content.pm.ActivityInfo;
 import android.hardware.display.DisplayManager;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
+import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.util.Patterns;
@@ -123,7 +125,11 @@ public class MainActivity extends Activity {
             return;
         }
         getPreferences(MODE_PRIVATE).edit().putString("ip", ip).apply();
-        startActivityForResult(getSystemService(MediaProjectionManager.class).createScreenCaptureIntent(), REQ_CAPTURE);
+        MediaProjectionManager mpm = getSystemService(MediaProjectionManager.class);
+        // Android 14+: já pede a tela inteira (sem cair em "compartilhar um app")
+        startActivityForResult(Build.VERSION.SDK_INT >= 34
+                ? mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                : mpm.createScreenCaptureIntent(), REQ_CAPTURE);
     }
 
     @Override protected void onActivityResult(int req, int result, Intent data) {
@@ -174,11 +180,24 @@ public class MainActivity extends Activity {
         pulse.start();
 
         video.setOnTouchListener((v, e) -> {
-            int a = e.getActionMasked();
-            int code = a == MotionEvent.ACTION_DOWN ? TouchService.DOWN
-                    : a == MotionEvent.ACTION_MOVE ? TouchService.MOVE
-                    : a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL ? TouchService.UP : -1;
-            if (code >= 0) sendTouch(code, e.getX() / v.getWidth(), e.getY() / v.getHeight());
+            float w = v.getWidth(), h = v.getHeight();
+            int i = e.getActionIndex();
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    sendTouch(TouchService.DOWN, e.getPointerId(i), e.getX(i) / w, e.getY(i) / h);
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_POINTER_UP:
+                    sendTouch(TouchService.UP, e.getPointerId(i), e.getX(i) / w, e.getY(i) / h);
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                case MotionEvent.ACTION_CANCEL: // cancel = solta todos os dedos
+                    int code = e.getActionMasked() == MotionEvent.ACTION_MOVE ? TouchService.MOVE : TouchService.UP;
+                    for (int p = 0; p < e.getPointerCount(); p++)
+                        sendTouch(code, e.getPointerId(p), e.getX(p) / w, e.getY(p) / h);
+                    break;
+            }
             return true;
         });
 
@@ -251,12 +270,13 @@ public class MainActivity extends Activity {
         while ((o = dec.dequeueOutputBuffer(bi, 0)) >= 0) dec.releaseOutputBuffer(o, true); // mostra já, sem buffer
     }
 
-    private void sendTouch(int action, float x, float y) {
+    private void sendTouch(int action, int id, float x, float y) {
         touchSender.execute(() -> {
             DataOutputStream o = touchOut;
             if (o == null) return;
             try {
                 o.writeByte(action);
+                o.writeByte(id);
                 o.writeFloat(x);
                 o.writeFloat(y);
                 o.flush();
