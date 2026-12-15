@@ -1,0 +1,22 @@
+# TelaPonte
+
+Transmite a tela do tablet para um celular pelo Wi-Fi (H.264 por TCP, porta 5000). O celular fica ligado a um monitor portátil, como o Beltdow AC1063. Não usa Google Cast nem Miracast.
+
+## Build
+    JAVA_HOME=~/.jdks/jdk-21.0.13.1+2 ./gradlew assembleDebug
+    adb install app/build/outputs/apk/debug/app-debug.apk   # instale no tablet E no celular
+
+## Uso
+1. Ligue o celular ao monitor (USB-C com DisplayPort/HDMI) e deixe os dois aparelhos na mesma rede Wi-Fi.
+2. No celular, toque em **Receber**. O IP aparece na tela.
+3. No tablet, digite esse IP, toque em **Transmitir esta tela** e aceite a captura.
+
+Se o celular cria uma tela separada (DeX, Ready For), o vídeo vai para o monitor. Se não cria, o celular espelha em paisagem.
+Ajustes ficam em `SendService.java`: `MAX_SIDE` (resolução) e `BITRATE`.
+
+## Controle por toque
+Toques no vídeo do receptor são enviados ao tablet, seja no monitor touch ou na tela do celular espelhado.
+1. No tablet, toque em **Ativar controle por toque** e ligue "TelaPonte (controle por toque)" em Acessibilidade.
+2. No Android 13 ou mais novo, com APK instalado fora da loja, a opção aparece bloqueada. Para liberar: Configurações > Apps > TelaPonte > ⋮ > **Permitir configurações restritas**.
+
+Toque, toque longo e deslizar funcionam. O movimento de arrastar só é aplicado quando o dedo sai da tela.

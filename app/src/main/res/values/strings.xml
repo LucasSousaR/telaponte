@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="touch_desc">Permite que os toques feitos no monitor/celular receptor controlem este tablet durante a transmissão do TelaPonte.</string>
+</resources>
