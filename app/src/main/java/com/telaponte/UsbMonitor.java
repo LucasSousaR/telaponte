@@ -1,5 +1,6 @@
 package com.telaponte;
 
+import android.hardware.usb.UsbConstants;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbEndpoint;
@@ -30,7 +31,10 @@ class UsbMonitor {
             {1600, 1200, 0x73}, {1680, 1050, 0x78}, {1920, 1080, 0x81}};
     static final int FAST_MAX_WIDTH = 1280; // ajuste: modo "rápido" usa no máximo esta largura
 
+    static final String TAG = "TelaPonteUSB";
+
     static UsbDevice find(UsbManager um) {
+        for (UsbDevice d : um.getDeviceList().values()) Log.i(TAG, "dispositivo USB: " + describe(d));
         for (UsbDevice d : um.getDeviceList().values())
             for (int[] id : IDS)
                 if (d.getVendorId() == id[0] && d.getProductId() == id[1]) return d;
@@ -39,33 +43,57 @@ class UsbMonitor {
 
     final int w, h;
     private final UsbDeviceConnection conn;
-    private final UsbInterface itf;
+    private final UsbInterface ctl, vid;   // controle (interface 0, HID) e vídeo (onde está o bulk OUT)
     private final UsbEndpoint out;
     private final byte[] shown, packet;
     private byte[] fill, latest, work;     // produtor escreve em fill; troca com latest; consumidor pega em work
     private boolean hasNew;
     private volatile boolean full = true;
     private volatile boolean closed;
-    private int pX0, pY0, pX1, pY1;        // retângulo do envio anterior (o chip tem buffer duplo)
+    private int pX0, pY0, pX1, pY1;
+    private int sent;        // retângulo do envio anterior (o chip tem buffer duplo)
     volatile Runnable onLost;              // chamado se o USB cair
 
     /** sharp = resolução nativa do monitor; senão o modo de mesmo formato com largura <= FAST_MAX_WIDTH. */
     UsbMonitor(UsbManager um, UsbDevice d, boolean sharp) throws IOException {
+        Log.i(TAG, "abrindo " + describe(d));
         conn = um.openDevice(d);
         if (conn == null) throw new IOException("sem permissão para o USB");
-        itf = d.getInterface(0);
-        if (!conn.claimInterface(itf, true)) throw new IOException("não consegui assumir o USB (feche o MS Display)");
+        // O bulk OUT de vídeo pode estar em outra interface ou numa configuração alternativa (alt setting);
+        // o Android lista cada alt setting como uma UsbInterface. Prefere o endereço 0x04 (o do driver).
+        UsbInterface vf = null, cf = null;
         UsbEndpoint e = null;
-        for (int i = 0; i < itf.getEndpointCount(); i++)
-            if (itf.getEndpoint(i).getAddress() == 0x04) e = itf.getEndpoint(i);
-        if (e == null) throw new IOException("endpoint 4 não encontrado");
+        for (int i = 0; i < d.getInterfaceCount(); i++) {
+            UsbInterface f = d.getInterface(i);
+            if (f.getId() == 0 && cf == null) cf = f;
+            for (int j = 0; j < f.getEndpointCount(); j++) {
+                UsbEndpoint ep = f.getEndpoint(j);
+                if (ep.getType() != UsbConstants.USB_ENDPOINT_XFER_BULK || ep.getDirection() != UsbConstants.USB_DIR_OUT) continue;
+                if (e == null || (ep.getAddress() == 0x04 && e.getAddress() != 0x04)) { e = ep; vf = f; }
+            }
+        }
+        if (e == null) throw new IOException("nenhum endpoint de vídeo (bulk OUT): " + describe(d));
+        if (cf == null) cf = vf;
+        ctl = cf;
+        vid = vf;
         out = e;
+        Log.i(TAG, "controle if" + ctl.getId() + " alt" + ctl.getAlternateSetting() + ", vídeo if" + vid.getId()
+                + " alt" + vid.getAlternateSetting() + " ep0x" + Integer.toHexString(e.getAddress()));
+        if (!conn.claimInterface(ctl, true)) throw new IOException("não consegui assumir o USB (feche o MS Display)");
+        if (vid.getId() != ctl.getId() && !conn.claimInterface(vid, true))
+            throw new IOException("não consegui assumir a interface de vídeo if" + vid.getId());
+        if (vid.getAlternateSetting() != 0 && !conn.setInterface(vid))
+            throw new IOException("não consegui ativar a configuração alternativa " + vid.getAlternateSetting());
 
         int[] nat = nativeSize();
         int[] mode = pickMode(nat[0], nat[1], sharp);
         w = mode[0];
         h = mode[1];
-        Log.i("TelaPonte", "monitor USB nativo " + nat[0] + "x" + nat[1] + ", usando " + w + "x" + h);
+        Log.i(TAG, "monitor USB nativo " + nat[0] + "x" + nat[1] + ", usando " + w + "x" + h + " modo 0x" + Integer.toHexString(mode[2]));
+        try {
+            Log.i(TAG, "porta de vídeo (0x31)=" + read(0x0031) + " status (0x32)=" + read(0x0032)
+                    + " reg30=" + read(0x0030) + " reg33=" + read(0x0033));
+        } catch (IOException ex) { Log.w(TAG, "leitura de status falhou", ex); }
 
         setResolution(720, 480, 0x02);  // o driver faz isso primeiro para "evitar comportamento estranho"
         write(0x07, 1, 2, 0, 0, 0, 0);  // liga
@@ -97,12 +125,15 @@ class UsbMonitor {
         try {
             byte[] edid = new byte[72];
             for (int i = 0; i < edid.length; i++) edid[i] = (byte) read(0xC000 + i);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 16; i++) sb.append(String.format("%02x ", edid[i]));
+            Log.i(TAG, "EDID início: " + sb);
             if ((edid[0] & 0xff) == 0 && (edid[1] & 0xff) == 0xff) { // cabeçalho EDID 00 FF FF ...
                 int hw = (edid[56] & 0xff) | ((edid[58] & 0xf0) << 4);
                 int hh = (edid[59] & 0xff) | ((edid[61] & 0xf0) << 4);
                 if (hw > 0 && hh > 0) return new int[]{hw, hh};
             }
-        } catch (IOException ignored) {}
+        } catch (IOException ex) { Log.w(TAG, "EDID falhou", ex); }
         return new int[]{1920, 1080};
     }
 
@@ -122,14 +153,16 @@ class UsbMonitor {
 
     private void write(int cmd, int... d) throws IOException {
         byte[] b = {(byte) 0xA6, (byte) cmd, (byte) d[0], (byte) d[1], (byte) d[2], (byte) d[3], (byte) d[4], (byte) d[5]};
-        if (conn.controlTransfer(0x21, 0x09, 0x0300, 0, b, 8, 1000) != 8) throw new IOException("falha USB cmd " + cmd);
+        int n = conn.controlTransfer(0x21, 0x09, 0x0300, 0, b, 8, 1000);
+        if (n != 8) throw new IOException("falha USB cmd 0x" + Integer.toHexString(cmd) + " (retorno " + n + ")");
     }
 
     private int read(int addr) throws IOException {
         byte[] b = {(byte) 0xB5, (byte) (addr >> 8), (byte) addr, 0, 0, 0, 0, 0};
-        if (conn.controlTransfer(0x21, 0x09, 0x0300, 0, b, 8, 1000) != 8
-                || conn.controlTransfer(0xA1, 0x01, 0x0300, 0, b, 8, 1000) != 8)
-            throw new IOException("falha USB leitura " + addr);
+        int n1 = conn.controlTransfer(0x21, 0x09, 0x0300, 0, b, 8, 1000);
+        int n2 = n1 == 8 ? conn.controlTransfer(0xA1, 0x01, 0x0300, 0, b, 8, 1000) : -99;
+        if (n1 != 8 || n2 != 8)
+            throw new IOException("falha USB leitura 0x" + Integer.toHexString(addr) + " (retornos " + n1 + "," + n2 + ")");
         return b[3] & 0xff;
     }
 
@@ -219,12 +252,13 @@ class UsbMonitor {
                 send(work);
             }
         } catch (Exception e) {
-            Log.e("TelaPonte", "monitor USB parou", e);
+            Log.e(TAG, "monitor USB parou", e);
             Runnable r = onLost;
             if (r != null && !closed) r.run();
         } finally {
             try { write(0x07, 0, 0, 0, 0, 0, 0); } catch (Exception ignored) {} // desliga
-            conn.releaseInterface(itf);
+            conn.releaseInterface(vid);
+            if (vid.getId() != ctl.getId()) conn.releaseInterface(ctl);
             conn.close();
         }
     }
@@ -265,9 +299,11 @@ class UsbMonitor {
         int chunk = Build.VERSION.SDK_INT >= 28 ? 131072 : 16384; // Android < 9 limita bulkTransfer a 16 KB
         for (int off = 0; off < p; ) {
             int n = conn.bulkTransfer(out, k, off, Math.min(chunk, p - off), 2000);
-            if (n <= 0) throw new IOException("USB desconectado");
+            if (n <= 0) throw new IOException("bulk falhou (retorno " + n + ") em " + off + "/" + p);
             off += n;
         }
+        if (sent++ < 3 || sent % 100 == 0)
+            Log.i(TAG, "quadro " + sent + ": " + rw + "x" + rh + " em (" + sx0 + "," + sy0 + "), " + p + " bytes");
     }
 
     /**
@@ -298,6 +334,20 @@ class UsbMonitor {
             closed = true;
             notifyAll();
         }
+    }
+
+    static String describe(UsbDevice d) {
+        StringBuilder sb = new StringBuilder(String.format("%04x:%04x %s %s", d.getVendorId(), d.getProductId(),
+                d.getManufacturerName(), d.getProductName()));
+        for (int i = 0; i < d.getInterfaceCount(); i++) {
+            UsbInterface f = d.getInterface(i);
+            sb.append(String.format(" | if%d classe %d/%d/%d", f.getId(), f.getInterfaceClass(), f.getInterfaceSubclass(), f.getInterfaceProtocol()));
+            for (int j = 0; j < f.getEndpointCount(); j++) {
+                UsbEndpoint e = f.getEndpoint(j);
+                sb.append(String.format(" ep0x%02x tipo%d max%d", e.getAddress(), e.getType(), e.getMaxPacketSize()));
+            }
+        }
+        return sb.toString();
     }
 
     // reaproveita arrays para copiar os planos do Image
