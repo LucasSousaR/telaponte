@@ -217,7 +217,6 @@ public class SendService extends Service {
             main.post(() -> {
                 try {
                     Desk.show(this, id, fw, fh, dpi);
-                    startActivity(new Intent(this, PadActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 } catch (Exception e) {
                     Log.e(Desk.TAG, "montar desk", e);
                     running = false;

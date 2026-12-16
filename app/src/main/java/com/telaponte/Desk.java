@@ -57,7 +57,8 @@ final class Desk {
     private static float dp;
     private static Context app, ui;
     private static WindowManager wm;
-    private static View bar, menu, cursor;
+    private static View bar, menu, cursor, edge;
+    private static WindowManager wm0; // tela do tablet
     private static LinearLayout pins;
     private static WindowManager.LayoutParams menuLp, cursorLp;
     private static Handler main() { return new Handler(Looper.getMainLooper()); }
@@ -69,7 +70,8 @@ final class Desk {
             for (View v : new View[]{cursor, menu, bar}) {
                 try { if (v != null) wm.removeView(v); } catch (Exception ignored) {} // a tela já pode ter sumido
             }
-            bar = menu = cursor = null;
+            try { if (edge != null) wm0.removeView(edge); } catch (Exception ignored) {}
+            bar = menu = cursor = edge = null;
             display = -1;
         });
     }
@@ -105,9 +107,39 @@ final class Desk {
         cursor = arrow;
         cursorLp = overlay(px(22), px(22), Gravity.TOP | Gravity.START, false);
         cursorLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+        cursor.setVisibility(View.GONE); // só aparece com o mouse no monitor
         wm.addView(cursor, cursorLp);
         placeCursor();
+
+        // borda direita do tablet: o ponteiro do mouse Bluetooth encostou → passa para o monitor (à direita)
+        // ponytail: monitor sempre à direita do tablet; virar opção (esquerda/acima) quando precisar
+        Context tc = app.createWindowContext(app.getSystemService(DisplayManager.class).getDisplay(0),
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
+        wm0 = tc.getSystemService(WindowManager.class);
+        edge = new View(tc);
+        edge.setOnHoverListener((v, e) -> {
+            if (e.getAction() == MotionEvent.ACTION_HOVER_ENTER || e.getAction() == MotionEvent.ACTION_HOVER_MOVE) {
+                cy = e.getY() / Math.max(1, v.getHeight()) * h; // mesma altura relativa
+                cx = 0;
+                placeCursor();
+                app.startActivity(new Intent(app, BridgeActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+            }
+            return true;
+        });
+        WindowManager.LayoutParams elp = overlay(2, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END | Gravity.TOP, false);
+        elp.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+        wm0.addView(edge, elp);
     }
+
+    /** Mostra o cursor do monitor só enquanto o mouse está lá. */
+    static void cursor(boolean on) {
+        if (cursor != null) cursor.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (!on) hideMenu();
+    }
+
+    /** Nenhum botão do mouse segurado (não volta ao tablet no meio de um arrasto). */
+    static boolean idle() { return buttons == 0; }
 
     private static WindowManager.LayoutParams overlay(int width, int height, int gravity, boolean focusable) {
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(width, height,

@@ -32,8 +32,10 @@
         </activity>
         <service android:name=".SendService" android:exported="false"
             android:foregroundServiceType="mediaProjection|connectedDevice" />
-        <activity android:name=".PadActivity" android:exported="false" android:label="TelaPonte Desk"
-            android:launchMode="singleTask" android:windowSoftInputMode="adjustNothing"
+        <!-- invisível: segura o mouse/teclado Bluetooth enquanto o ponteiro está no monitor -->
+        <activity android:name=".BridgeActivity" android:exported="false" android:excludeFromRecents="true"
+            android:taskAffinity=".bridge" android:launchMode="singleTask" android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar.Fullscreen"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density" />
         <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="${applicationId}.shizuku"
             android:multiprocess="false" android:enabled="true" android:exported="true"
