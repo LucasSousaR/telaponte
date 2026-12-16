@@ -29,7 +29,13 @@ final class RawMouse {
             String[] p = l.trim().split("\\s+");
             if (p.length < 4) return false;
             String code = p[2];
-            int v = (int) Long.parseLong(p[3], 16); // hexadecimal de 32 bits com sinal
+            int v;
+            switch (p[3]) { // botões: o "-l" escreve DOWN/UP/REPEAT; eixos: hexadecimal de 32 bits com sinal
+                case "DOWN": case "REPEAT": v = 1; break;
+                case "UP": v = 0; break;
+                default:
+                    try { v = (int) Long.parseLong(p[3], 16); } catch (NumberFormatException e) { return false; } // linha estranha: ignora
+            }
             switch (code) {
                 case "REL_X": dx += v; break;
                 case "REL_Y": dy += v; break;

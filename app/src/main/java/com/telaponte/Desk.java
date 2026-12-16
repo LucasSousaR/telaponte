@@ -142,6 +142,9 @@ final class Desk {
         addEdge();
         RawMouse.start();
         for (Screen x : screens) x.sideLabel();
+        String[] edge = {"direita", "esquerda", "de cima", "de baixo"};
+        android.widget.Toast.makeText(app, "Monitor " + SIDES[side()] + " do tablet: leve o mouse para a borda " + edge[side()]
+                + " do tablet. Para mudar: gaveta de apps → \"Monitor … do tablet\"", android.widget.Toast.LENGTH_LONG).show();
     }
 
     static int side() { return prefs().getInt("side", RIGHT); }
@@ -178,6 +181,7 @@ final class Desk {
         else { cy = s == TOP ? h - 1 - m : m; cx = f * w; }
         push = 0;
         bridged = true;
+        RawMouse.start(); // se a leitura do mouse caiu, volta aqui
         placeCursor();
         app.startActivity(new Intent(app, BridgeActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));

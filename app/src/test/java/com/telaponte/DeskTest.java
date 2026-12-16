@@ -21,11 +21,14 @@ public class DeskTest {
         RawMouse.State s = new RawMouse.State();
         s.line("/dev/input/event5: EV_REL       REL_X                fffffffd");
         s.line("/dev/input/event5: EV_REL       REL_Y                00000004");
-        s.line("/dev/input/event5: EV_KEY       BTN_LEFT             DOWN".replace("DOWN", "00000001"));
+        s.line("/dev/input/event5: EV_KEY       BTN_LEFT             DOWN"); // como o getevent -l escreve
+        s.line("/dev/input/event5: EV_KEY       BTN_RIGHT            UP");
+        s.line("/dev/input/event5: EV_MSC       MSC_SCAN             ???");     // ignorada, sem quebrar
         org.junit.Assert.assertTrue(s.line("/dev/input/event5: EV_SYN       SYN_REPORT           00000000"));
         assertEquals(-3, s.dx);
         assertEquals(4, s.dy);
-        assertEquals(1, s.pressed); // MotionEvent.BUTTON_PRIMARY
+        assertEquals(1, s.pressed);  // MotionEvent.BUTTON_PRIMARY
+        assertEquals(2, s.released); // MotionEvent.BUTTON_SECONDARY
     }
 
     @Test public void appsAbertosPorTela() {
