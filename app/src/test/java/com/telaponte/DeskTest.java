@@ -32,4 +32,11 @@ public class DeskTest {
         assertEquals("7001", Desk.taskOf(LIST, "com.android.chrome", 15, true));
         assertNull(Desk.taskOf(LIST, "com.termux.x11", 15, false));     // não está aberto
     }
+    @Test public void coresDoEstilo() {
+        assertEquals(0xFF000000, Style.argb(100, 0x000000));
+        assertEquals(0x80123456, Style.argb(50, 0x123456));   // 50% → 0x80
+        assertEquals(0x00FFFFFF, Style.argb(-5, 0xFFFFFF));   // fora da faixa: limita
+        assertEquals(0x808080, Style.mix(0x000000, 0xFFFFFF, 0.5f));
+        assertEquals(0x0000FF, Style.mix(0xFF0000, 0x0000FF, 1f));
+    }
 }

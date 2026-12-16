@@ -78,6 +78,25 @@ final class Shell {
         display = -1;
     }
 
+    private static final Binder STATUS_TOKEN = new Binder(); // o sistema desfaz a trava se este binder morrer
+
+    /**
+     * Esconde (ou mostra) relógio, ícones de notificação e do sistema na barra de status, como o DroidX
+     * (IStatusBarService.disable/disable2 pelo Shizuku). A barra continua abrindo para as notificações.
+     */
+    static void statusBarLock(boolean on) {
+        if (!ok()) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 28) HiddenApiBypass.addHiddenApiExemptions("");
+            Object sb = service("com.android.internal.statusbar.IStatusBarService", "statusbar");
+            // StatusBarManager: DISABLE_NOTIFICATION_ICONS | DISABLE_SYSTEM_INFO | DISABLE_CLOCK; DISABLE2_SYSTEM_ICONS
+            method(sb, "disable", 3).invoke(sb, on ? 0x20000 | 0x100000 | 0x800000 : 0, STATUS_TOKEN, "com.android.shell");
+            method(sb, "disable2", 3).invoke(sb, on ? 0x2 : 0, STATUS_TOKEN, "com.android.shell");
+        } catch (Exception e) {
+            android.util.Log.w(Desk.TAG, "trava da barra de status", e);
+        }
+    }
+
     /** Processo como shell; a saída chega pelo getInputStream(). */
     static Process process(String cmd) throws Exception {
         // ponytail: newProcess é privado na API 13 do Shizuku; se sumir, trocar por chamadas diretas aos serviços

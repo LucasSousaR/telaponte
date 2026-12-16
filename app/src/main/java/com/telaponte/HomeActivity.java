@@ -50,6 +50,7 @@ public class HomeActivity extends Activity {
 
     @Override public void onCreateContextMenu(android.view.ContextMenu m, View v, android.view.ContextMenu.ContextMenuInfo info) {
         m.add("Aplicativos").setOnMenuItemClickListener(i -> { Desk.toggleTabletMenu(); return true; });
+        m.add("Personalizar").setOnMenuItemClickListener(i -> go(new Intent(this, SettingsActivity.class)));
         m.add("Recursos do TelaPonte").setOnMenuItemClickListener(i -> go(new Intent(this, MainActivity.class)));
         m.add("Mudar papel de parede").setOnMenuItemClickListener(i ->
                 go(Intent.createChooser(new Intent(Intent.ACTION_SET_WALLPAPER), "Papel de parede")));
