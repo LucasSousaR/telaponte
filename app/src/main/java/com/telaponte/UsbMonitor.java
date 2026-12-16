@@ -42,6 +42,11 @@ class UsbMonitor {
 
     static UsbDevice find(UsbManager um) {
         for (UsbDevice d : um.getDeviceList().values()) Log.i(TAG, "dispositivo USB: " + describe(d));
+        return quiet(um);
+    }
+
+    /** O mesmo que find, sem listar no log (as Configurações consultam a cada segundo). */
+    static UsbDevice quiet(UsbManager um) {
         for (UsbDevice d : um.getDeviceList().values())
             for (int[] id : IDS)
                 if (d.getVendorId() == id[0] && d.getProductId() == id[1]) return d;

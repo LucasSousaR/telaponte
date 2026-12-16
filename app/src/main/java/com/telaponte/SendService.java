@@ -49,6 +49,7 @@ public class SendService extends Service {
     static final int BITRATE = 6_000_000;   // ajuste: 3-10 Mbps conforme qualidade do Wi-Fi
 
     static volatile boolean running; // lido pela tela inicial
+    static volatile boolean desk; // o que está rodando é o modo desk (não espelhamento/Wi-Fi)
     private final Handler main = new Handler(Looper.getMainLooper());
 
     @Override public IBinder onBind(Intent i) { return null; }
@@ -67,7 +68,8 @@ public class SendService extends Service {
                 .setSmallIcon(android.R.drawable.ic_menu_share)
                 .setOngoing(true)
                 .setContentIntent(PendingIntent.getActivity(this, 0,
-                        new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
+                        new Intent(this, "desk".equals(intent.getAction()) ? SettingsActivity.class : MainActivity.class)
+                                .putExtra("page", 2), PendingIntent.FLAG_IMMUTABLE))
                 .addAction(new Notification.Action.Builder(null, "Parar",
                         PendingIntent.getService(this, 1, new Intent(this, SendService.class).setAction("stop"),
                                 PendingIntent.FLAG_IMMUTABLE)).build())
@@ -75,6 +77,7 @@ public class SendService extends Service {
         if ("desk".equals(intent.getAction())) { // modo desk: tela própria via Shizuku, sem MediaProjection
             startForeground(1, n, Build.VERSION.SDK_INT >= 29 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE : 0);
             running = true;
+            desk = true;
             boolean sharp = intent.getBooleanExtra("sharp", false);
             new Thread(() -> desk(sharp)).start();
             return START_NOT_STICKY;
@@ -96,7 +99,7 @@ public class SendService extends Service {
         return START_NOT_STICKY;
     }
 
-    @Override public void onDestroy() { running = false; }
+    @Override public void onDestroy() { running = false; desk = false; }
 
     /**
      * Caminho de volta: [byte ação][byte dedo][float x][float y] com x,y de 0 a 1 sobre o vídeo (w x h).
@@ -228,6 +231,7 @@ public class SendService extends Service {
             Log.e(Desk.TAG, "desk parou", e);
             main.post(() -> Toast.makeText(this, "Modo desk: " + e.getMessage(), Toast.LENGTH_LONG).show());
         } finally {
+            desk = false;
             Desk.stop();
             if (ir != null) ir.close();
             if (usb != null) usb.close();

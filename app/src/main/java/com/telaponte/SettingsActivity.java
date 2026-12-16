@@ -43,6 +43,7 @@ public class SettingsActivity extends Activity {
     private TextView crumbs;
     private final List<Preview> previews = new ArrayList<>(); // prévias da página atual: redesenham a cada mudança
     private int page = -1;
+    private Runnable deskState; // atualiza o cartão do monitor na página Modo Desktop
     private float d;
 
     @Override protected void onCreate(Bundle b) {
@@ -118,8 +119,34 @@ public class SettingsActivity extends Activity {
         body.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
 
         setContentView(root);
-        show(0);
+        getWindow().getInsetsController().hide(android.view.WindowInsets.Type.systemBars()); // sem a linha dos gestos
+        getWindow().getInsetsController().setSystemBarsBehavior(
+                android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        show(getIntent().getIntExtra("page", 0));
     }
+
+    @Override protected void onNewIntent(Intent i) { // já aberta (singleTask): só troca de página
+        super.onNewIntent(i);
+        if (i.hasExtra("page")) show(i.getIntExtra("page", 0));
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        tick.run();
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        getWindow().getDecorView().removeCallbacks(tick);
+    }
+
+    /** Enquanto aberta: atualiza o estado do monitor e do modo desk a cada segundo (plugar/desplugar aparece sozinho). */
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            if (deskState != null) deskState.run();
+            getWindow().getDecorView().postDelayed(this, 1000);
+        }
+    };
 
     @Override public void onBackPressed() { back(); }
 
@@ -161,6 +188,7 @@ public class SettingsActivity extends Activity {
         }
         content.removeAllViews();
         previews.clear();
+        deskState = null;
         scroll.scrollTo(0, 0);
         switch (target) {
             case 0: home(); break;
@@ -216,7 +244,7 @@ public class SettingsActivity extends Activity {
         card(R.drawable.ic_palette, "Personalização", "Modelo, cores, barra de tarefas e gaveta", v -> show(1));
         card(R.drawable.ic_monitor, "Modo Desktop", "Monitor USB, lado do monitor e mouse", v -> show(2));
         card(R.drawable.ic_image, "Papel de parede", "Escolher no aparelho", v -> wallpaper());
-        card(R.drawable.ic_taskbar, "Recursos do TelaPonte", "Espelhar no monitor, transmitir e receber por Wi-Fi, ligar o modo desk",
+        card(R.drawable.ic_taskbar, "Espelhar e transmitir", "Espelhar a tela no monitor USB, transmitir e receber por Wi-Fi",
                 v -> startActivity(new Intent(this, MainActivity.class)));
     }
 
@@ -297,15 +325,96 @@ public class SettingsActivity extends Activity {
     }
 
     private void desktop() {
-        title(null, "Modo Desktop", "Área de trabalho no monitor USB, com o tablet como segunda tela");
-        card(R.drawable.ic_monitor, "Ligar ou desligar o modo desk", "Precisa do Shizuku e do monitor conectado",
-                v -> startActivity(new Intent(this, MainActivity.class)));
+        title(null, "Modo Desktop", "Área de trabalho no monitor, com o tablet como segunda tela");
+        LinearLayout c = new LinearLayout(this); // estado do monitor + botão ligar/desligar
+        c.setGravity(Gravity.CENTER_VERTICAL);
+        c.setPadding(px(18), px(16), px(16), px(16));
+        c.setBackground(round(CARD, 8, LINE));
+        ImageView i = new ImageView(this);
+        i.setImageResource(R.drawable.ic_monitor);
+        c.addView(i, new LinearLayout.LayoutParams(px(28), px(28)));
+        LinearLayout txt = new LinearLayout(this);
+        txt.setOrientation(LinearLayout.VERTICAL);
+        txt.setPadding(px(18), 0, px(12), 0);
+        TextView head = text("", 16, TEXT);
+        TextView sub = text("", 13, DIM);
+        sub.setPadding(0, px(3), 0, 0);
+        txt.addView(head);
+        txt.addView(sub);
+        c.addView(txt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView btn = text("", 15, TEXT);
+        btn.setGravity(Gravity.CENTER);
+        btn.setTypeface(null, android.graphics.Typeface.BOLD);
+        btn.setPadding(px(22), px(11), px(22), px(11));
+        c.addView(btn);
+        content.addView(c, cardLp());
+        btn.setOnClickListener(v -> {
+            if (SendService.desk) stopService(new Intent(this, SendService.class));
+            else if (!SendService.running) startDesk();
+            else toast("Pare a transmissão/espelhamento antes de ligar o modo desk");
+            deskState.run();
+        });
+        deskState = () -> {
+            String mon = monitor();
+            boolean on = SendService.desk;
+            head.setText(on ? "Modo desk ligado" : mon != null ? "Monitor conectado" : "Nenhum monitor conectado");
+            sub.setText(on ? (mon != null ? mon + "  ·  " : "") + "o mouse passa pela borda " + Desk.SIDES[p.getInt("side", Desk.RIGHT)] + " do tablet"
+                    : mon != null ? mon : "Ligue o monitor USB (ou o adaptador) no tablet");
+            btn.setText(on ? "Desligar" : "Ligar modo desk");
+            btn.setBackground(round(on ? 0xFF8E2F2F : mon != null ? 0xFF3D5AFE : CHIP, 6, 0));
+            btn.setTextColor(on || mon != null ? TEXT : DIM);
+        };
+        deskState.run();
+
         section("LADO DO MONITOR");
         String[] sides = new String[Desk.SIDES.length];
-        for (int i = 0; i < sides.length; i++) sides[i] = Character.toUpperCase(Desk.SIDES[i].charAt(0)) + Desk.SIDES[i].substring(1);
+        for (int k = 0; k < sides.length; k++) sides[k] = Character.toUpperCase(Desk.SIDES[k].charAt(0)) + Desk.SIDES[k].substring(1);
         chips(sides, p.getInt("side", Desk.RIGHT), Desk::setSide);
         note("O mouse passa para o monitor pela borda do tablet desse lado e volta pela borda do monitor que dá para o tablet.");
     }
+
+    /** Nome do monitor ligado no tablet (USB do MacroSilicon ou tela externa do sistema), ou null. */
+    private String monitor() {
+        android.hardware.usb.UsbDevice d = UsbMonitor.quiet(getSystemService(android.hardware.usb.UsbManager.class));
+        if (d != null) return (d.getProductName() != null ? d.getProductName() : "Monitor USB") + " (USB)";
+        for (android.view.Display x : getSystemService(android.hardware.display.DisplayManager.class)
+                .getDisplays(android.hardware.display.DisplayManager.DISPLAY_CATEGORY_PRESENTATION))
+            if (x.getDisplayId() != Desk.display && !x.getName().startsWith("TelaPonte")) return x.getName();
+        return null;
+    }
+
+    /** Liga o desk daqui mesmo (Shizuku e permissão do USB pedidos na hora), sem abrir a tela antiga. */
+    private void startDesk() {
+        if (!rikka.shizuku.Shizuku.pingBinder()) { toast("Abra o Shizuku e inicie o serviço"); return; }
+        if (rikka.shizuku.Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            rikka.shizuku.Shizuku.addRequestPermissionResultListener(new rikka.shizuku.Shizuku.OnRequestPermissionResultListener() {
+                @Override public void onRequestPermissionResult(int code, int result) {
+                    rikka.shizuku.Shizuku.removeRequestPermissionResultListener(this);
+                    if (result == android.content.pm.PackageManager.PERMISSION_GRANTED) startDesk();
+                }
+            });
+            rikka.shizuku.Shizuku.requestPermission(7);
+            return;
+        }
+        android.hardware.usb.UsbManager um = getSystemService(android.hardware.usb.UsbManager.class);
+        android.hardware.usb.UsbDevice dev = UsbMonitor.find(um);
+        if (dev != null && !um.hasPermission(dev)) {
+            String action = getPackageName() + ".USB_PERMISSION";
+            registerReceiver(new android.content.BroadcastReceiver() {
+                @Override public void onReceive(Context ctx, Intent i) {
+                    unregisterReceiver(this);
+                    if (um.hasPermission(dev)) startDesk();
+                    else toast("Sem permissão, o monitor USB não pode ser usado");
+                }
+            }, new android.content.IntentFilter(action), Context.RECEIVER_NOT_EXPORTED);
+            um.requestPermission(dev, android.app.PendingIntent.getBroadcast(this, 0, new Intent(action).setPackage(getPackageName()),
+                    android.app.PendingIntent.FLAG_MUTABLE)); // o sistema precisa preencher extras
+            return;
+        }
+        startForegroundService(new Intent(this, SendService.class).setAction("desk").putExtra("sharp", true));
+    }
+
+    private void toast(String s) { android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_LONG).show(); }
 
     private void system() {
         title(null, "Sistema", "Launcher padrão, permissões e configurações do Android");
