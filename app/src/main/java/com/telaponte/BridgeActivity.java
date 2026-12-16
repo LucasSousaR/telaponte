@@ -8,7 +8,7 @@ import android.view.View;
 
 /**
  * Invisível, aberta no tablet enquanto o mouse está no monitor: captura o mouse Bluetooth
- * (movimento relativo) e o teclado e repassa ao desk. Sair pela borda esquerda do monitor
+ * (movimento relativo) e o teclado e repassa ao desk. Empurrar a borda do monitor do lado do tablet
  * (ou tocar no tablet) fecha e o ponteiro volta ao tablet de onde saiu.
  */
 public class BridgeActivity extends Activity {
@@ -23,7 +23,7 @@ public class BridgeActivity extends Activity {
         v.setOnCapturedPointerListener((x, e) -> { captured(e); return true; });
         v.setOnTouchListener((x, e) -> { finish(); return true; }); // tocou no tablet: volta para ele
         setContentView(v);
-        Desk.cursor(true);
+        Desk.cursorShown();
     }
 
     @Override public void onWindowFocusChanged(boolean has) {
@@ -42,7 +42,7 @@ public class BridgeActivity extends Activity {
 
     @Override protected void onDestroy() {
         super.onDestroy();
-        Desk.cursor(false);
+        Desk.left();
     }
 
     private void captured(MotionEvent e) {
@@ -50,9 +50,7 @@ public class BridgeActivity extends Activity {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_MOVE:
             case MotionEvent.ACTION_HOVER_MOVE: {
-                float dx = e.getX() * MOUSE_SPEED, dy = e.getY() * MOUSE_SPEED;
-                if (Desk.cx + dx < 0 && Desk.idle()) { finish(); return; } // saiu pela esquerda: volta ao tablet
-                Desk.move(dx, dy);
+                if (Desk.moveOrLeave(e.getX() * MOUSE_SPEED, e.getY() * MOUSE_SPEED)) finish(); // empurrou a borda: volta ao tablet
                 break;
             }
             case MotionEvent.ACTION_BUTTON_PRESS:
