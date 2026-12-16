@@ -244,7 +244,8 @@ final class Desk {
         final DeskAccess access; // no tablet, se o serviço estiver ligado: janelas acima da barra de gestos
         View bar, menu;
         LinearLayout tasks;
-        TextView battery;
+        Panels.BatteryIcon battery;
+        TextView badge; // número de notificações no sino
         String tasksKey = "";
         WindowManager.LayoutParams menuLp;
         long hiddenAt;
@@ -371,28 +372,51 @@ final class Desk {
 
             LinearLayout right = row(Gravity.END); // bandeja do sistema
             // bandeja como a do Windows 11: cada ícone abre o seu painel (do launcher, não do Android)
-            right.addView(button(R.drawable.ic_bluetooth, 20, v -> toggleFly("bt", () -> Panels.bluetooth(this))));
-            right.addView(button(R.drawable.ic_wifi, 20, v -> toggleFly("wifi", () -> Panels.wifi(this))));
-            right.addView(button(R.drawable.ic_volume, 20, v -> toggleFly("vol", () -> Panels.volume(this))));
-            right.addView(button(R.drawable.ic_notif, 20, v -> toggleFly("notif", () -> Panels.notifications(this))));
-            battery = new TextView(ui);
-            battery.setTextColor(0xFFF2F4F8);
-            battery.setTextSize(11);
-            battery.setBackground(round(0x33FFFFFF, 10));
-            battery.setPadding(px(7), px(1), px(7), px(1));
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            blp.setMargins(px(6), 0, px(10), 0);
-            right.addView(battery, blp);
+            // bandeja do modelo aprovado: Wi-Fi + volume + bateria num botão (configurações rápidas);
+            // relógio + sino noutro (central de notificações)
+            LinearLayout group = row(0);
+            group.setPadding(px(10), 0, px(10), 0);
+            hover(group);
+            for (int ic : new int[]{R.drawable.ic_wifi, R.drawable.ic_volume}) {
+                ImageView i = new ImageView(ui);
+                i.setImageResource(ic);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(px(18), px(18));
+                ilp.rightMargin = px(10);
+                group.addView(i, ilp);
+            }
+            battery = new Panels.BatteryIcon(ui);
+            group.addView(battery, new LinearLayout.LayoutParams(px(22), px(12)));
+            group.setOnClickListener(v -> toggleFly("qs", () -> Panels.quick(this)));
+            right.addView(group, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(40)));
+            LinearLayout when = row(0);
+            when.setPadding(px(10), 0, px(10), 0);
+            hover(when);
             TextClock clock = new TextClock(ui);
-            clock.setFormat24Hour("HH:mm\nEEE, dd/MM");
-            clock.setFormat12Hour("HH:mm\nEEE, dd/MM");
+            clock.setFormat24Hour("HH:mm\ndd/MM/yyyy");
+            clock.setFormat12Hour("HH:mm\ndd/MM/yyyy");
             clock.setGravity(Gravity.END);
             clock.setTextColor(0xFFF2F4F8);
             clock.setTextSize(11);
-            clock.setPadding(px(6), px(2), px(6), px(2));
-            hover(clock);
-            clock.setOnClickListener(v -> toggleFly("cal", () -> Panels.calendar(this)));
-            right.addView(clock);
+            clock.setLineSpacing(px(1), 1f);
+            when.addView(clock);
+            android.widget.FrameLayout bell = new android.widget.FrameLayout(ui);
+            ImageView bi = new ImageView(ui);
+            bi.setImageResource(R.drawable.ic_notif);
+            android.widget.FrameLayout.LayoutParams bilp = new android.widget.FrameLayout.LayoutParams(px(18), px(18), Gravity.CENTER);
+            bell.addView(bi, bilp);
+            badge = new TextView(ui);
+            badge.setTextSize(9);
+            badge.setTextColor(Panels.ON_FG);
+            badge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            badge.setGravity(Gravity.CENTER);
+            badge.setBackground(round(Panels.ACCENT, 8));
+            badge.setVisibility(View.GONE);
+            bell.addView(badge, new android.widget.FrameLayout.LayoutParams(px(15), px(15), Gravity.TOP | Gravity.END));
+            LinearLayout.LayoutParams bellLp = new LinearLayout.LayoutParams(px(26), px(28));
+            bellLp.leftMargin = px(10);
+            when.addView(bell, bellLp);
+            when.setOnClickListener(v -> toggleFly("nc", () -> Panels.center(this)));
+            right.addView(when, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(40)));
             b.addView(right, new LinearLayout.LayoutParams(l ? ViewGroup.LayoutParams.WRAP_CONTENT : 0, ViewGroup.LayoutParams.MATCH_PARENT, l ? 0 : 1));
             return b;
         }
@@ -404,7 +428,10 @@ final class Desk {
                 int lvl = bat.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, 0) * 100
                         / Math.max(1, bat.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100));
                 boolean chg = bat.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0;
-                battery.setText((chg ? "⚡" : "") + lvl);
+                battery.set(lvl, chg);
+                int nn = Notifs.list().size();
+                badge.setText(String.valueOf(Math.min(nn, 99)));
+                badge.setVisibility(nn > 0 ? View.VISIBLE : View.GONE);
             }
             List<String> open = running(stacks, id);
             List<ComponentName> show = pinned();
@@ -498,9 +525,9 @@ final class Desk {
             wm.addView(l, lp);
         }
 
-        View fly; // painel da bandeja aberto
+        View fly, fly2; // painel da bandeja aberto (a central de notificações tem dois: calendário e, acima, notificações)
         String flyKey;
-        long flyClosed;
+        long flyClosed, flyTouched;
 
         /** Clicar de novo no mesmo ícone fecha o painel (o clique fora já fechou: por isso o intervalo). */
         void toggleFly(String key, Runnable show) {
@@ -511,40 +538,62 @@ final class Desk {
             show.run();
         }
 
+        void flyout(View content, float widthDp, boolean focusable) { flyout(content, widthDp, focusable, true); }
+
         /** Painel no canto de baixo, acima da barra, como os do Windows 11; fecha ao clicar fora ou com Esc. */
-        void flyout(View content, float widthDp, boolean focusable) {
+        void flyout(View content, float widthDp, boolean focusable, boolean padded) {
             closeFly();
             closePopup();
             hideMenu();
+            fly = panelWindow(content, widthDp, focusable, padded, barH + px(8));
+        }
+
+        /** Dois painéis empilhados (central de notificações): {@code lower} encostado na barra, {@code upper} acima. */
+        void flyout2(View upper, View lower, float widthDp) {
+            flyout(lower, widthDp, false, false);
+            View low = fly;
+            low.post(() -> { if (fly == low) fly2 = panelWindow(upper, widthDp, false, false, barH + px(8) + low.getHeight() + px(12)); });
+        }
+
+        private View panelWindow(View content, float widthDp, boolean focusable, boolean padded, int y) {
             android.widget.FrameLayout box = new android.widget.FrameLayout(ui) {
                 @Override public boolean dispatchKeyEvent(KeyEvent e) {
                     if (e.getKeyCode() == KeyEvent.KEYCODE_ESCAPE || e.getKeyCode() == KeyEvent.KEYCODE_BACK) { closeFly(); return true; }
                     return super.dispatchKeyEvent(e);
                 }
+                @Override public boolean dispatchTouchEvent(MotionEvent e) {
+                    if (e.getActionMasked() == MotionEvent.ACTION_DOWN) flyTouched = SystemClock.uptimeMillis();
+                    return super.dispatchTouchEvent(e);
+                }
             };
-            box.setPadding(px(16), px(16), px(16), px(14));
-            GradientDrawable bg = round(st.panel() | 0xF0000000, 12);
+            if (padded) box.setPadding(px(16), px(16), px(16), px(14));
+            GradientDrawable bg = round(st.panel() | 0xF0000000, 10);
             bg.setStroke(Math.max(1, px(1)), 0x22FFFFFF);
             box.setBackground(bg);
+            box.setClipToOutline(true);
             box.addView(content);
             box.setOnTouchListener((v, e) -> {
-                if (e.getAction() == MotionEvent.ACTION_OUTSIDE) closeFly();
+                // fora deste painel; se foi no outro painel aberto, não fecha (o toque nele chega quase junto)
+                if (e.getAction() == MotionEvent.ACTION_OUTSIDE)
+                    v.postDelayed(() -> { // só se este painel ainda for o aberto (o clique pode ter aberto outro)
+                        if ((fly == v || fly2 == v) && SystemClock.uptimeMillis() - flyTouched > 200) closeFly();
+                    }, 80);
                 return false;
             });
             WindowManager.LayoutParams lp = overlay(Math.min(px(widthDp), sw - px(16)), ViewGroup.LayoutParams.WRAP_CONTENT,
                     Gravity.BOTTOM | Gravity.END, focusable, type);
             lp.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
-            lp.x = px(8);
-            lp.y = barH + px(8);
-            fly = box;
+            lp.x = px(12);
+            lp.y = y;
             wm.addView(box, lp);
-            acrylic(box, st.panel(), 12);
+            acrylic(box, st.panel(), 10);
+            return box;
         }
 
         void closeFly() {
-            if (fly == null) return;
-            try { wm.removeView(fly); } catch (Exception ignored) {}
-            fly = null;
+            if (fly == null && fly2 == null) return;
+            for (View v : new View[]{fly, fly2}) try { if (v != null) wm.removeView(v); } catch (Exception ignored) {}
+            fly = fly2 = null;
             flyClosed = android.os.SystemClock.uptimeMillis();
             Notifs.changed = null;
         }
@@ -1071,9 +1120,44 @@ final class Desk {
     private static void pointerOn(boolean monitor) {
         int d = display;
         if (d < 0) return;
-        Shell.sh("settings put global " + FORCE + " " + (monitor ? 1 : 0)
-                + "; wm size " + w + "x" + (h - 1) + " -d " + d + "; wm size reset -d " + d);
+        Shell.sh("settings put global " + FORCE + " " + (monitor ? 1 : 0));
+        SystemClock.sleep(60); // o sistema lê a opção num observador próprio
+        if (!nudge()) Shell.sh("wm size " + w + "x" + (h - 1) + " -d " + d + "; wm size reset -d " + d); // jeito antigo: pisca
         Log.i(TAG, "mouse no " + (monitor ? "monitor" : "tablet"));
+    }
+
+    /**
+     * Faz o sistema recalcular em que tela fica o ponteiro sem mexer em nenhuma tela de verdade: cria e apaga uma
+     * tela invisível de 1x1 (o sistema recalcula a cada tela que entra ou sai). Antes, mudar 1 px na resolução do
+     * monitor fazia ele piscar.
+     */
+    private static boolean nudge() {
+        try {
+            android.media.ImageReader r = android.media.ImageReader.newInstance(1, 1, PixelFormat.RGBA_8888, 1);
+            android.hardware.display.VirtualDisplay v = app.getSystemService(DisplayManager.class)
+                    .createVirtualDisplay("TelaPonte ponteiro", 1, 1, 160, r.getSurface(), 0);
+            SystemClock.sleep(80);
+            v.release();
+            r.close();
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "nudge", e);
+            return false;
+        }
+    }
+
+    /**
+     * Guarda para a tela do desk o modo "janelas". Sem isso, o modo de janelas do monitor vem do "modo desktop
+     * forçado", que é ligado e desligado a cada passagem do mouse: as janelas viravam tela cheia e voltavam (piscava).
+     */
+    static void alwaysWindows(int id) {
+        try {
+            Object wms = Shell.service("android.view.IWindowManager", "window");
+            Shell.method(wms, "setWindowingMode", 2).invoke(wms, id, Windows.FREEFORM);
+            Log.i(TAG, "tela " + id + " em janelas: modo " + Shell.method(wms, "getWindowingMode", 1).invoke(wms, id));
+        } catch (Exception e) {
+            Log.w(TAG, "modo janelas no monitor", e);
+        }
     }
 
     /** Guarda o valor original da opção (devolvido no fim do desk). Bloqueia. */

@@ -215,6 +215,9 @@ public class SendService extends Service {
             int dpi = Math.round(160f * h / 1080); // mesmo tamanho de texto em 720p e 1080p
             Desk.saveForce(this); // antes de criar a tela: o mouse começa no tablet
             int id = Shell.create(ir.getSurface(), w, h, dpi);
+            // o monitor fica em janelas mesmo com o modo desktop forçado desligado: não pisca. Espera o sistema de
+            // janelas registrar a tela nova (antes disso o pedido é ignorado sem erro)
+            new Thread(() -> { SystemClock.sleep(600); Desk.alwaysWindows(id); }).start();
             Log.i(Desk.TAG, "desk na tela " + id + " (" + w + "x" + h + ", " + dpi + " dpi)" + (u == null ? " sem monitor USB" : ""));
             Shell.sh("appops set " + getPackageName() + " SYSTEM_ALERT_WINDOW allow"); // barra, menu e cursor
             int fw = w, fh = h;

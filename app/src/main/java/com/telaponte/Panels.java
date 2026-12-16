@@ -238,78 +238,6 @@ final class Panels {
         return n;
     }
 
-    // ---------- calendário ----------
-
-    static void calendar(Desk.Screen s) {
-        LinearLayout l = column(s);
-        java.util.Date now = new java.util.Date();
-        java.util.Locale br = new java.util.Locale("pt", "BR");
-        TextView big = text(s, new java.text.SimpleDateFormat("HH:mm", br).format(now), 34, TEXT);
-        l.addView(big);
-        TextView day = text(s, new java.text.SimpleDateFormat("EEEE, d 'de' MMMM 'de' yyyy", br).format(now), 14, DIM);
-        day.setPadding(0, 0, 0, s.px(8));
-        l.addView(day);
-        android.widget.CalendarView cal = new android.widget.CalendarView(new android.view.ContextThemeWrapper(s.ui, android.R.style.Theme_Material));
-        l.addView(cal, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, s.px(320)));
-        s.flyout(l, 360, false);
-    }
-
-    // ---------- central de notificações ----------
-
-    static void notifications(Desk.Screen s) {
-        LinearLayout l = column(s);
-        LinearLayout tiles = new LinearLayout(s.ui); // atalhos rápidos, como no Windows 11
-        android.net.wifi.WifiManager wm = s.ui.getSystemService(android.net.wifi.WifiManager.class);
-        android.bluetooth.BluetoothAdapter bt = s.ui.getSystemService(android.bluetooth.BluetoothManager.class).getAdapter();
-        boolean wifiOn = false;
-        try { wifiOn = wm.isWifiEnabled(); } catch (Exception ignored) {}
-        boolean plane = Settings.Global.getInt(s.ui.getContentResolver(), Settings.Global.AIRPLANE_MODE_ON, 0) == 1;
-        tiles.addView(tile(s, R.drawable.ic_wifi, "Wi-Fi", wifiOn, on -> Desk.sh("svc wifi " + (on ? "enable" : "disable")), () -> wifi(s)));
-        tiles.addView(tile(s, R.drawable.ic_bluetooth, "Bluetooth", bt != null && bt.isEnabled(),
-                on -> Desk.sh("svc bluetooth " + (on ? "enable" : "disable")), () -> bluetooth(s)));
-        tiles.addView(tile(s, R.drawable.ic_status, "Modo avião", plane,
-                on -> Desk.sh("cmd connectivity airplane-mode " + (on ? "enable" : "disable")), null));
-        tiles.addView(tile(s, R.drawable.ic_settings, "Configurações", false, null, () -> s.settings(0)));
-        l.addView(tiles);
-
-        LinearLayout bri = row(s); // brilho
-        bri.setPadding(0, s.px(10), 0, s.px(4));
-        bri.addView(s.button(R.drawable.ic_status, 18, null));
-        SeekBar sb = new SeekBar(s.ui);
-        sb.setMax(255);
-        sb.setProgress(Settings.System.getInt(s.ui.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128));
-        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar b, int v, boolean u) {}
-            @Override public void onStartTrackingTouch(SeekBar b) {}
-            @Override public void onStopTrackingTouch(SeekBar b) {
-                Desk.sh("settings put system screen_brightness_mode 0; settings put system screen_brightness " + Math.max(1, b.getProgress()));
-            }
-        });
-        bri.addView(sb, new LinearLayout.LayoutParams(0, s.px(40), 1));
-        l.addView(bri);
-        AudioManager am = s.ui.getSystemService(AudioManager.class);
-        l.addView(stream(s, am, R.drawable.ic_volume, "Volume", AudioManager.STREAM_MUSIC));
-
-        LinearLayout head = row(s);
-        head.setPadding(0, s.px(12), 0, s.px(4));
-        head.addView(title(s, "Notificações"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        LinearLayout list = new LinearLayout(s.ui);
-        list.setOrientation(LinearLayout.VERTICAL);
-        android.widget.ScrollView sc = new android.widget.ScrollView(s.ui);
-        sc.addView(list);
-        if (Notifs.instance != null) {
-            TextView clear = pill(s, "Limpar tudo", TILE);
-            clear.setOnClickListener(v -> { Notifs n = Notifs.instance; if (n != null) n.cancelAllNotifications(); });
-            head.addView(clear);
-        }
-        l.addView(head);
-        l.addView(sc, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.min(s.px(360), s.sh / 2)));
-        Runnable fill = () -> fillNotifs(s, list);
-        fill.run();
-        Notifs.changed = fill;
-        s.flyout(l, 400, false);
-    }
-
     private static void fillNotifs(Desk.Screen s, LinearLayout list) {
         list.removeAllViews();
         if (Notifs.instance == null) { // liberação única: o Android só permite pela tela dele
@@ -368,33 +296,351 @@ final class Panels {
         }
     }
 
-    /** Botão quadrado de atalho rápido: clique liga/desliga; o "›" abre o painel completo. */
-    private static View tile(Desk.Screen s, int ic, String name, boolean on, java.util.function.Consumer<Boolean> toggle, Runnable more) {
-        LinearLayout t = new LinearLayout(s.ui);
-        t.setOrientation(LinearLayout.VERTICAL);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(s.px(4), s.px(10), s.px(4), s.px(8));
+    // ---------- modelo aprovado (Windows 11): configurações rápidas e central de notificações ----------
+
+    static final int ACCENT = 0xFF4AA3FF, ON_FG = 0xFF08121F, CARD = 0x0FFFFFFF, LINE = 0x14FFFFFF;
+
+    /** Grupo Wi-Fi / volume / bateria da barra: botões 3x2, brilho, volume e rodapé com a bateria. */
+    static void quick(Desk.Screen s) {
+        LinearLayout l = column(s);
+        android.net.wifi.WifiManager wm = s.ui.getSystemService(android.net.wifi.WifiManager.class);
+        android.bluetooth.BluetoothAdapter bt = s.ui.getSystemService(android.bluetooth.BluetoothManager.class).getAdapter();
+        boolean wifiOn = false;
+        try { wifiOn = wm.isWifiEnabled(); } catch (Exception ignored) {}
+        String ssid = null;
+        try {
+            android.net.wifi.WifiInfo wi = wm.getConnectionInfo();
+            if (wi != null && wi.getSSID() != null && !wi.getSSID().contains("unknown")) ssid = wi.getSSID().replace("\"", "");
+        } catch (Exception ignored) {}
+        android.content.ContentResolver cr = s.ui.getContentResolver();
+        boolean plane = Settings.Global.getInt(cr, Settings.Global.AIRPLANE_MODE_ON, 0) == 1;
+        boolean saver = s.ui.getSystemService(android.os.PowerManager.class).isPowerSaveMode();
+        boolean dnd = s.ui.getSystemService(android.app.NotificationManager.class).getCurrentInterruptionFilter()
+                > android.app.NotificationManager.INTERRUPTION_FILTER_ALL;
+
+        android.widget.GridLayout g = new android.widget.GridLayout(s.ui);
+        g.setColumnCount(3);
+        g.setPadding(s.px(16), s.px(18), s.px(16), s.px(6));
+        View wt = qtile(s, R.drawable.ic_wifi, ssid != null ? ssid : "Wi-Fi", wifiOn,
+                on -> Desk.sh("svc wifi " + (on ? "enable" : "disable")), () -> wifi(s));
+        g.addView(wt);
+        if (ssid == null && Shell.ok()) new Thread(() -> { // o Android só dá o nome da rede com localização; o shell dá
+            String name = Wifi.connected(Shell.sh("cmd wifi status"));
+            if (name != null) wt.post(() -> ((TextView) ((LinearLayout) wt).getChildAt(1)).setText(name));
+        }).start();
+        g.addView(qtile(s, R.drawable.ic_bluetooth, "Bluetooth", bt != null && bt.isEnabled(),
+                on -> Desk.sh("svc bluetooth " + (on ? "enable" : "disable")), () -> bluetooth(s)));
+        g.addView(qtile(s, R.drawable.ic_plane, "Modo avião", plane,
+                on -> Desk.sh("cmd connectivity airplane-mode " + (on ? "enable" : "disable")), null));
+        g.addView(qtile(s, R.drawable.ic_saver, "Economia", saver,
+                on -> Desk.sh("cmd power set-mode " + (on ? 1 : 0)), null));
+        g.addView(qtile(s, R.drawable.ic_moon, "Não perturbe", dnd,
+                on -> Desk.sh("cmd notification set_dnd " + (on ? "priority" : "off")), null));
+        g.addView(qtile(s, R.drawable.ic_monitor, "Modo desktop", SendService.desk, null, () -> s.settings(2)));
+        l.addView(g);
+
+        LinearLayout sliders = column(s);
+        sliders.setPadding(s.px(18), s.px(4), s.px(12), s.px(12));
+        SeekBar br = slider(s, sliders, R.drawable.ic_sun, 255,
+                Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS, 128), null);
+        br.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int v, boolean u) {}
+            @Override public void onStartTrackingTouch(SeekBar b) {}
+            @Override public void onStopTrackingTouch(SeekBar b) {
+                Desk.sh("settings put system screen_brightness_mode 0; settings put system screen_brightness " + Math.max(1, b.getProgress()));
+            }
+        });
+        AudioManager am = s.ui.getSystemService(AudioManager.class);
+        SeekBar vol = slider(s, sliders, R.drawable.ic_volume, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
+                am.getStreamVolume(AudioManager.STREAM_MUSIC), () -> volume(s));
+        vol.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int v, boolean u) { if (u) am.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0); }
+            @Override public void onStartTrackingTouch(SeekBar b) {}
+            @Override public void onStopTrackingTouch(SeekBar b) {}
+        });
+        l.addView(sliders);
+
+        LinearLayout foot = row(s); // rodapé mais escuro: bateria, editar, configurações
+        foot.setPadding(s.px(18), s.px(6), s.px(8), s.px(6));
+        foot.setBackgroundColor(0x2E000000);
+        Intent bat = s.ui.registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        int lvl = bat == null ? 0 : bat.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, 0) * 100
+                / Math.max(1, bat.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100));
+        boolean chg = bat != null && bat.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0;
+        BatteryIcon bi = new BatteryIcon(s.ui);
+        bi.set(lvl, chg);
+        foot.addView(bi, new LinearLayout.LayoutParams(s.px(24), s.px(14)));
+        TextView bt2 = text(s, lvl + "%" + (chg ? " · carregando" : ""), 12, TEXT);
+        bt2.setPadding(s.px(8), 0, 0, 0);
+        foot.addView(bt2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        foot.addView(s.button(R.drawable.ic_edit, 16, v -> { s.closeFly(); s.settings(1); }));
+        foot.addView(s.button(R.drawable.ic_settings, 16, v -> { s.closeFly(); s.settings(0); }));
+        l.addView(foot);
+        s.flyout(l, 364, false, false);
+    }
+
+    /** Botão do modelo: quadrado arredondado com ícone (azul se ligado), "›" separado se abre uma lista; nome embaixo. */
+    private static View qtile(Desk.Screen s, int ic, String name, boolean on, java.util.function.Consumer<Boolean> toggle, Runnable more) {
+        LinearLayout cell = column(s);
+        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout b = row(s);
         boolean[] st = {on};
-        t.setBackground(s.round(on ? TILE_ON : TILE, 8));
         ImageView i = new ImageView(s.ui);
         i.setImageResource(ic);
-        t.addView(i, new LinearLayout.LayoutParams(s.px(20), s.px(20)));
-        TextView l = text(s, name, 11, TEXT);
-        l.setPadding(0, s.px(6), 0, 0);
-        l.setSingleLine();
-        t.addView(l);
-        t.setOnClickListener(v -> {
-            if (toggle == null) { if (more != null) more.run(); return; }
+        ImageView arrow = new ImageView(s.ui);
+        arrow.setImageResource(R.drawable.ic_go);
+        View split = new View(s.ui);
+        Runnable paint = () -> {
+            android.graphics.drawable.GradientDrawable d = s.round(st[0] ? ACCENT : CARD, 6);
+            d.setStroke(Math.max(1, s.px(1)), st[0] ? ACCENT : LINE);
+            b.setBackground(d);
+            int fg = st[0] ? ON_FG : TEXT;
+            i.setColorFilter(fg);
+            arrow.setColorFilter(fg);
+            split.setBackgroundColor(st[0] ? 0x40081218 : 0x1AFFFFFF);
+        };
+        paint.run();
+        LinearLayout main = row(s);
+        main.setGravity(Gravity.CENTER);
+        main.addView(i, new LinearLayout.LayoutParams(s.px(18), s.px(18)));
+        b.addView(main, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        main.setOnClickListener(v -> {
+            if (toggle == null) { if (more != null) { s.closeFly(); more.run(); } return; }
             st[0] = !st[0];
-            t.setBackground(s.round(st[0] ? TILE_ON : TILE, 8));
+            paint.run();
             toggle.accept(st[0]);
         });
-        if (more != null && toggle != null) t.setOnLongClickListener(v -> { more.run(); return true; });
-        if (more != null && toggle != null) t.setOnContextClickListener(v -> { more.run(); return true; });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-        lp.rightMargin = s.px(6);
-        t.setLayoutParams(lp);
-        return t;
+        if (more != null && toggle != null) {
+            b.addView(split, new LinearLayout.LayoutParams(Math.max(1, s.px(1)), ViewGroup.LayoutParams.MATCH_PARENT));
+            LinearLayout m = row(s);
+            m.setGravity(Gravity.CENTER);
+            m.addView(arrow, new LinearLayout.LayoutParams(s.px(12), s.px(12)));
+            m.setOnClickListener(v -> { s.closeFly(); more.run(); });
+            b.addView(m, new LinearLayout.LayoutParams(s.px(30), ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        cell.addView(b, new LinearLayout.LayoutParams(s.px(100), s.px(48)));
+        TextView t = text(s, name, 12, 0xFFE8EAEE);
+        t.setSingleLine();
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, s.px(7), 0, s.px(12));
+        cell.addView(t, new LinearLayout.LayoutParams(s.px(100), ViewGroup.LayoutParams.WRAP_CONTENT));
+        android.widget.GridLayout.LayoutParams lp = new android.widget.GridLayout.LayoutParams();
+        lp.setMargins(s.px(1), 0, s.px(5), 0);
+        cell.setLayoutParams(lp);
+        return cell;
+    }
+
+    /** Linha com ícone e barra azul; {@code more} acrescenta um "›" no fim. */
+    private static SeekBar slider(Desk.Screen s, LinearLayout parent, int ic, int max, int value, Runnable more) {
+        LinearLayout r = row(s);
+        ImageView i = new ImageView(s.ui);
+        i.setImageResource(ic);
+        r.addView(i, new LinearLayout.LayoutParams(s.px(18), s.px(18)));
+        SeekBar b = new SeekBar(s.ui);
+        b.setMax(max);
+        b.setProgress(value);
+        b.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        b.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        b.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x66FFFFFF));
+        r.addView(b, new LinearLayout.LayoutParams(0, s.px(40), 1));
+        if (more != null) r.addView(s.button(R.drawable.ic_go, 12, v -> { s.closeFly(); more.run(); }));
+        else r.addView(new View(s.ui), new LinearLayout.LayoutParams(s.px(40), 1));
+        parent.addView(r);
+        return b;
+    }
+
+    /** Relógio e sino da barra: notificações em cima, calendário embaixo, em dois painéis. */
+    static void center(Desk.Screen s) {
+        // notificações
+        LinearLayout up = column(s);
+        LinearLayout head = row(s);
+        head.setPadding(s.px(16), s.px(14), s.px(12), s.px(10));
+        TextView h = text(s, "Notificações", 14, TEXT);
+        h.setTypeface(null, android.graphics.Typeface.BOLD);
+        head.addView(h, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        if (Notifs.instance != null) {
+            TextView clear = text(s, "Limpar tudo", 12, TEXT);
+            clear.setPadding(s.px(10), s.px(5), s.px(10), s.px(5));
+            android.graphics.drawable.GradientDrawable cb = s.round(0x14FFFFFF, 5);
+            cb.setStroke(Math.max(1, s.px(1)), LINE);
+            clear.setBackground(cb);
+            clear.setOnClickListener(v -> { Notifs n = Notifs.instance; if (n != null) n.cancelAllNotifications(); });
+            head.addView(clear);
+        }
+        up.addView(head);
+        LinearLayout list = column(s);
+        list.setPadding(s.px(10), 0, s.px(10), s.px(12));
+        android.widget.ScrollView sc = new android.widget.ScrollView(s.ui) {
+            @Override protected void onMeasure(int w, int hm) { // cresce com o conteúdo até metade da tela
+                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(s.sh / 2 - s.px(60), View.MeasureSpec.AT_MOST));
+            }
+        };
+        sc.addView(list);
+        up.addView(sc);
+        Runnable fill = () -> fillCards(s, list);
+        fill.run();
+
+        // calendário
+        LinearLayout low = column(s);
+        java.util.Locale br = new java.util.Locale("pt", "BR");
+        java.util.Calendar today = java.util.Calendar.getInstance();
+        TextView day = text(s, new java.text.SimpleDateFormat("EEEE, d 'de' MMMM", br).format(today.getTime()), 14, TEXT);
+        day.setTypeface(null, android.graphics.Typeface.BOLD);
+        day.setPadding(s.px(16), s.px(12), s.px(16), s.px(12));
+        low.addView(day);
+        View line = new View(s.ui);
+        line.setBackgroundColor(0x12FFFFFF);
+        low.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, s.px(1))));
+        LinearLayout month = column(s);
+        month.setPadding(s.px(16), s.px(12), s.px(16), s.px(14));
+        low.addView(month);
+        java.util.Calendar shown = (java.util.Calendar) today.clone();
+        Runnable[] draw = new Runnable[1];
+        draw[0] = () -> {
+            month.removeAllViews();
+            LinearLayout top = row(s);
+            String m = new java.text.SimpleDateFormat("MMMM 'de' yyyy", br).format(shown.getTime());
+            TextView mt = text(s, Character.toUpperCase(m.charAt(0)) + m.substring(1), 13, TEXT);
+            mt.setTypeface(null, android.graphics.Typeface.BOLD);
+            top.addView(mt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            top.addView(s.button(R.drawable.ic_up, 14, v -> { shown.add(java.util.Calendar.MONTH, -1); draw[0].run(); }));
+            top.addView(s.button(R.drawable.ic_down, 14, v -> { shown.add(java.util.Calendar.MONTH, 1); draw[0].run(); }));
+            month.addView(top);
+            LinearLayout wk = row(s);
+            for (String w : new String[]{"D", "S", "T", "Q", "Q", "S", "S"}) {
+                TextView t = text(s, w, 12, 0xFFC9CCD3);
+                t.setGravity(Gravity.CENTER);
+                wk.addView(t, new LinearLayout.LayoutParams(0, s.px(30), 1));
+            }
+            month.addView(wk);
+            java.util.Calendar c = (java.util.Calendar) shown.clone();
+            c.set(java.util.Calendar.DAY_OF_MONTH, 1);
+            int skip = c.get(java.util.Calendar.DAY_OF_WEEK) - 1, days = c.getActualMaximum(java.util.Calendar.DAY_OF_MONTH);
+            boolean thisMonth = c.get(java.util.Calendar.YEAR) == today.get(java.util.Calendar.YEAR)
+                    && c.get(java.util.Calendar.MONTH) == today.get(java.util.Calendar.MONTH);
+            LinearLayout r = null;
+            for (int i = 0; i < skip + days; i++) {
+                if (i % 7 == 0) { r = row(s); month.addView(r); }
+                int d = i - skip + 1;
+                TextView t = text(s, d > 0 ? String.valueOf(d) : "", 12, TEXT);
+                t.setGravity(Gravity.CENTER);
+                if (thisMonth && d == today.get(java.util.Calendar.DAY_OF_MONTH)) {
+                    t.setTextColor(ON_FG);
+                    t.setTypeface(null, android.graphics.Typeface.BOLD);
+                    t.setBackground(s.round(ACCENT, 15));
+                }
+                LinearLayout cell = row(s);
+                cell.setGravity(Gravity.CENTER);
+                cell.addView(t, new LinearLayout.LayoutParams(s.px(30), s.px(30)));
+                r.addView(cell, new LinearLayout.LayoutParams(0, s.px(34), 1));
+            }
+            for (int i = (skip + days) % 7; i > 0 && i < 7; i++) r.addView(new View(s.ui), new LinearLayout.LayoutParams(0, 1, 1));
+        };
+        draw[0].run();
+        s.flyout2(up, low, 364);
+        Notifs.changed = fill;
+    }
+
+    /** Cartões de notificação do modelo: [ícone] app ··· hora ✕ / título / texto, tudo na mesma margem. */
+    private static void fillCards(Desk.Screen s, LinearLayout list) {
+        if (Notifs.instance == null) { fillNotifs(s, list); return; } // pede a liberação (dois passos)
+        list.removeAllViews();
+        List<StatusBarNotification> all = Notifs.list();
+        if (all.isEmpty()) {
+            TextView none = text(s, "Nenhuma notificação nova", 13, DIM);
+            none.setPadding(s.px(6), s.px(4), 0, s.px(6));
+            list.addView(none);
+        }
+        android.content.pm.PackageManager pm = s.ui.getPackageManager();
+        for (StatusBarNotification n : all) {
+            Notification no = n.getNotification();
+            LinearLayout card = column(s);
+            card.setPadding(s.px(12), s.px(10), s.px(8), s.px(10));
+            android.graphics.drawable.GradientDrawable bg = s.round(CARD, 8);
+            bg.setStroke(Math.max(1, s.px(1)), 0x0FFFFFFF);
+            card.setBackground(bg);
+            LinearLayout top = row(s);
+            ImageView i = new ImageView(s.ui);
+            try { i.setImageDrawable(pm.getApplicationIcon(n.getPackageName())); } catch (Exception ignored) {}
+            top.addView(i, new LinearLayout.LayoutParams(s.px(16), s.px(16)));
+            CharSequence app = n.getPackageName();
+            try { app = pm.getApplicationLabel(pm.getApplicationInfo(n.getPackageName(), 0)); } catch (Exception ignored) {}
+            TextView an = text(s, app.toString(), 12, 0xFFC9CCD3);
+            an.setPadding(s.px(8), 0, 0, 0);
+            an.setSingleLine();
+            top.addView(an, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            top.addView(text(s, android.text.format.DateFormat.format("HH:mm", n.getPostTime()).toString(), 11, DIM));
+            if (n.isClearable()) {
+                ImageView x = new ImageView(s.ui);
+                x.setImageResource(R.drawable.ic_close);
+                x.setPadding(s.px(6), s.px(2), s.px(2), s.px(2));
+                x.setOnClickListener(v -> { Notifs k = Notifs.instance; if (k != null) k.cancelNotification(n.getKey()); });
+                top.addView(x, new LinearLayout.LayoutParams(s.px(22), s.px(18)));
+            }
+            card.addView(top);
+            CharSequence t = no.extras.getCharSequence(Notification.EXTRA_TITLE), b = no.extras.getCharSequence(Notification.EXTRA_TEXT);
+            if (t != null) {
+                TextView tt = text(s, t.toString(), 13, TEXT);
+                tt.setTypeface(null, android.graphics.Typeface.BOLD);
+                tt.setPadding(0, s.px(6), 0, 0);
+                card.addView(tt);
+            }
+            if (b != null) {
+                TextView bt = text(s, b.toString(), 12, 0xFFD4D7DD);
+                bt.setMaxLines(3);
+                bt.setPadding(0, s.px(3), 0, 0);
+                card.addView(bt);
+            }
+            card.setOnClickListener(v -> {
+                try { if (no.contentIntent != null) no.contentIntent.send(); } catch (Exception ignored) {}
+                s.closeFly();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = s.px(8);
+            list.addView(card, lp);
+        }
+    }
+
+    /** Ícone de bateria desenhado (contorno, nível e raio se carregando), como o da bandeja do Windows. */
+    static final class BatteryIcon extends View {
+        private int level;
+        private boolean charging;
+        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+        BatteryIcon(android.content.Context c) { super(c); }
+
+        void set(int level, boolean charging) {
+            this.level = level;
+            this.charging = charging;
+            invalidate();
+        }
+
+        @Override protected void onDraw(android.graphics.Canvas c) {
+            float w = getWidth(), h = getHeight(), sw = Math.max(1.5f, h / 9), r = h / 4;
+            p.setColor(0xFFFFFFFF);
+            p.setStyle(android.graphics.Paint.Style.STROKE);
+            p.setStrokeWidth(sw);
+            c.drawRoundRect(sw / 2, sw / 2, w - h / 5 - sw, h - sw / 2, r, r, p);
+            p.setStyle(android.graphics.Paint.Style.FILL);
+            c.drawRect(w - h / 5, h * 0.33f, w, h * 0.67f, p);
+            float in = sw * 2, right = in + (w - h / 5 - sw - in * 2) * Math.max(0.08f, level / 100f);
+            p.setColor(level <= 15 && !charging ? 0xFFFF6B6B : 0xFFFFFFFF);
+            c.drawRoundRect(in, in, right, h - in, r / 2, r / 2, p);
+            if (charging) { // raio por cima
+                p.setColor(ACCENT);
+                android.graphics.Path z = new android.graphics.Path();
+                float cx = (w - h / 5) / 2;
+                z.moveTo(cx + h * 0.1f, h * 0.05f);
+                z.lineTo(cx - h * 0.25f, h * 0.55f);
+                z.lineTo(cx, h * 0.55f);
+                z.lineTo(cx - h * 0.1f, h * 0.95f);
+                z.lineTo(cx + h * 0.25f, h * 0.45f);
+                z.lineTo(cx, h * 0.45f);
+                z.close();
+                c.drawPath(z, p);
+            }
+        }
     }
 
     // ---------- peças ----------
