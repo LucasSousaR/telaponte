@@ -32,6 +32,8 @@ class UsbMonitor {
     static final int FAST_MAX_WIDTH = 1280; // ajuste: modo "rápido" usa no máximo esta largura
 
     static final String TAG = "TelaPonteUSB";
+    // ajuste: tamanho de cada envio síncrono. 128 KB falhou (retorno -1) no Galaxy A54; 16 KB é o limite clássico do usbfs.
+    static final int CHUNK = 16384;
 
     static UsbDevice find(UsbManager um) {
         for (UsbDevice d : um.getDeviceList().values()) Log.i(TAG, "dispositivo USB: " + describe(d));
@@ -296,7 +298,7 @@ class UsbMonitor {
         k[p++] = (byte) 0xFF; k[p++] = (byte) 0xC0;
         for (int i = 0; i < 6; i++) k[p++] = 0;
 
-        int chunk = Build.VERSION.SDK_INT >= 28 ? 131072 : 16384; // Android < 9 limita bulkTransfer a 16 KB
+        int chunk = CHUNK;
         for (int off = 0; off < p; ) {
             int n = conn.bulkTransfer(out, k, off, Math.min(chunk, p - off), 2000);
             if (n <= 0) throw new IOException("bulk falhou (retorno " + n + ") em " + off + "/" + p);
