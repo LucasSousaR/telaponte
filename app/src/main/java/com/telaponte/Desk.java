@@ -442,6 +442,7 @@ final class Desk {
             if (Shell.ok()) m.put("Abrir em tela cheia", () -> launch(cn, this, true));
             for (Screen o : screens) if (o != this) m.put(o.monitor ? "Abrir no monitor" : "Abrir no tablet", () -> launch(cn, o, false));
             m.put(pinned().contains(cn) ? "Desafixar da barra" : "Fixar na barra", () -> togglePin(cn));
+            m.put(desktop().contains(cn) ? "Remover da área de trabalho" : "Adicionar à área de trabalho", () -> toggleDesktop(cn));
             if (Shell.ok() && running(stacks, id).contains(pkg)) m.put("Fechar", () -> close(pkg, id));
             m.put("Informações do app", () -> open(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     android.net.Uri.parse("package:" + pkg))));
@@ -617,7 +618,10 @@ final class Desk {
                         cell.setGravity(w10 ? Gravity.CENTER_VERTICAL : Gravity.CENTER_HORIZONTAL);
                         cell.setPadding(px(w10 ? 10 : 4), px(w10 ? 6 : 10), px(4), px(w10 ? 6 : 10));
                         hover(cell);
+                        // no próprio ícone: com o botão direito ligado, a grade não recebe mais clique nem toque longo
                         cell.setOnContextClickListener(x -> { appMenu(x, (ComponentName) x.getTag()); return true; }); // botão direito
+                        cell.setOnLongClickListener(x -> { appMenu(x, (ComponentName) x.getTag()); return true; });   // segurar
+                        cell.setOnClickListener(x -> { launch((ComponentName) x.getTag(), Screen.this); hideMenu(); });
                         float is = w10 ? st.drawerIcon() * 0.7f : st.drawerIcon();
                         cell.addView(new ImageView(ui), new LinearLayout.LayoutParams(px(is), px(is)));
                         TextView t = new TextView(ui);
@@ -641,14 +645,6 @@ final class Desk {
                 }
             };
             grid.setAdapter(ad);
-            grid.setOnItemClickListener((p, v, i, id) -> {
-                launch(component(shown.get(i)), this);
-                hideMenu();
-            });
-            grid.setOnItemLongClickListener((p, v, i, id) -> {
-                appMenu(v, component(shown.get(i))); // segurar = menu do app
-                return true;
-            });
             m.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
             LinearLayout foot = row(0); // pesquisa embaixo, como no DroidX; engrenagem = recursos do TelaPonte
@@ -772,6 +768,38 @@ final class Desk {
         return out;
     }
 
+    /** Atalhos na área de trabalho do tablet, na ordem salva. */
+    static List<ComponentName> desktop() {
+        List<ComponentName> l = new ArrayList<>();
+        for (String c : prefs().getString("desktop", "").split(";"))
+            if (!c.isEmpty()) { ComponentName cn = ComponentName.unflattenFromString(c.split("@")[0]); if (cn != null) l.add(cn); }
+        return l;
+    }
+
+    static void toggleDesktop(ComponentName cn) {
+        StringBuilder b = new StringBuilder();
+        boolean had = false;
+        for (String c : prefs().getString("desktop", "").split(";")) {
+            if (c.isEmpty()) continue;
+            if (c.split("@")[0].equals(cn.flattenToString())) { had = true; continue; }
+            b.append(c).append(';');
+        }
+        if (!had) b.append(cn.flattenToString()).append(';');
+        prefs().edit().putString("desktop", b.toString()).apply();
+        HomeActivity h = HomeActivity.instance;
+        if (h != null) h.icons();
+    }
+
+    /** Abre um painel da bandeja na tela {@code display} (as Configurações usam para Wi-Fi e Bluetooth). */
+    static void panel(String which, int display) {
+        for (Screen s : screens) if (s.id == display) {
+            if (which.equals("wifi")) s.toggleFly("wifi", () -> Panels.wifi(s));
+            else s.toggleFly("bt", () -> Panels.bluetooth(s));
+        }
+    }
+
+    static Screen tablet() { return tab; }
+
     static SharedPreferences prefs() { return app.getSharedPreferences("desk", Context.MODE_PRIVATE); }
 
     private static List<ComponentName> pinned() {
@@ -829,7 +857,9 @@ final class Desk {
     static void launch(ComponentName cn, Screen s, boolean full) {
         int id = s.id;
         int off = (cascade++ % 6) * s.px(32), x = s.sw / 8 + off, y = s.sh / 12 + off;
-        String bounds = x + " " + y + " " + (x + s.sw * 3 / 5) + " " + (y + s.sh * 2 / 3);
+        // janela com menos de 600dp: Chrome e outros mudam para o layout de celular. Nesse caso, ocupa a área acima da barra
+        String bounds = s.sw * 3 / 5 / s.dp < 640 || s.sh * 2 / 3 / s.dp < 600 ? "0 0 " + s.sw + " " + (s.sh - s.barH)
+                : x + " " + y + " " + (x + s.sw * 3 / 5) + " " + (y + s.sh * 2 / 3);
         String pkg = cn.getPackageName();
         if (!Shell.ok()) { // sem Shizuku: abre normal (tela cheia) na tela pedida
             app.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(cn)

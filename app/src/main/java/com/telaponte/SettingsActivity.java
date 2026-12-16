@@ -105,7 +105,6 @@ public class SettingsActivity extends Activity {
         navItem(R.drawable.ic_palette, "Personalização", 1);
         navItem(R.drawable.ic_drawer, "Aplicativos", 7);
         navItem(R.drawable.ic_monitor, "Modo Desktop", 2);
-        navItem(R.drawable.ic_shield, "Privacidade e segurança", 8);
         navItem(R.drawable.ic_info, "Sobre", 4);
         body.addView(nav, new LinearLayout.LayoutParams(px(250), ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -216,7 +215,6 @@ public class SettingsActivity extends Activity {
             case 5: network(); break;
             case 6: devices(); break;
             case 7: apps(); break;
-            case 8: privacy(); break;
             case 10: colors(); break;
             case 11: taskbar(); break;
             case 12: drawer(); break;
@@ -448,28 +446,48 @@ public class SettingsActivity extends Activity {
         volume(am, "Mídia", android.media.AudioManager.STREAM_MUSIC);
         volume(am, "Toque e notificações", android.media.AudioManager.STREAM_RING);
         volume(am, "Alarmes", android.media.AudioManager.STREAM_ALARM);
-        section("Mais configurações");
+        section("TAMANHO DO TEXTO");
+        float fs0 = Settings.System.getFloat(getContentResolver(), Settings.System.FONT_SCALE, 1f);
+        float[] scales = {0.85f, 1f, 1.15f, 1.3f};
+        int cur = 1;
+        for (int k = 0; k < scales.length; k++) if (Math.abs(scales[k] - fs0) < 0.05f) cur = k;
+        chips(new String[]{"Pequeno", "Padrão", "Grande", "Maior"}, cur, k -> shizuku("settings put system font_scale " + scales[k]));
+        section("APAGAR A TELA DEPOIS DE");
+        int[] secs = {60, 300, 600, 1800};
+        int off = Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, 60000) / 1000, sel = 0;
+        for (int k = 0; k < secs.length; k++) if (secs[k] == off) sel = k;
+        chips(new String[]{"1 min", "5 min", "10 min", "30 min"}, sel, k -> shizuku("settings put system screen_off_timeout " + secs[k] * 1000));
+        toggle(R.drawable.ic_status, "Brilho automático",
+                () -> Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, 0) == 1,
+                on -> "settings put system screen_brightness_mode " + (on ? 1 : 0));
+        toggle(R.drawable.ic_info, "Data e hora automáticas",
+                () -> Settings.Global.getInt(getContentResolver(), Settings.Global.AUTO_TIME, 1) == 1,
+                on -> "settings put global auto_time " + (on ? 1 : 0));
+
+        section("SOBRE O APARELHO");
         Intent bat = registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         int lvl = bat == null ? -1 : bat.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, 0) * 100 / Math.max(1, bat.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100));
+        boolean chg = bat != null && bat.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0;
         android.os.StatFs fs = new android.os.StatFs(android.os.Environment.getDataDirectory().getPath());
-        card(R.drawable.ic_monitor, "Tela", "Brilho automático, tempo da tela, tamanho da fonte", v -> android(Settings.ACTION_DISPLAY_SETTINGS));
-        card(R.drawable.ic_volume, "Som e vibração", "Toques, modo silencioso, não perturbe", v -> android(Settings.ACTION_SOUND_SETTINGS));
-        card(R.drawable.ic_status, "Bateria", (lvl >= 0 ? lvl + "%" : "") + "  ·  uso e economia de bateria", v -> android(Intent.ACTION_POWER_USAGE_SUMMARY));
+        android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+        getSystemService(android.app.ActivityManager.class).getMemoryInfo(mi);
+        card(R.drawable.ic_status, "Bateria", (lvl >= 0 ? lvl + "%" : "?") + (chg ? "  ·  carregando" : ""), null);
         card(R.drawable.ic_drawer, "Armazenamento", String.format(java.util.Locale.ROOT, "%.1f GB livres de %.1f GB",
-                fs.getAvailableBytes() / 1e9, fs.getTotalBytes() / 1e9).replace('.', ','), v -> android(Settings.ACTION_INTERNAL_STORAGE_SETTINGS));
-        card(R.drawable.ic_notif, "Notificações", "Quais apps podem notificar", v -> android("android.settings.NOTIFICATION_SETTINGS"));
-        card(R.drawable.ic_info, "Data e hora", "Fuso horário e formato", v -> android(Settings.ACTION_DATE_SETTINGS));
-        card(R.drawable.ic_palette, "Idioma e teclado", "Idiomas, teclado na tela e físico", v -> android(Settings.ACTION_LOCALE_SETTINGS));
-        card(R.drawable.ic_settings, "Todas as configurações do Android", "Abre o app Configurações do sistema", v -> android(Settings.ACTION_SETTINGS));
+                fs.getAvailableBytes() / 1e9, fs.getTotalBytes() / 1e9).replace('.', ','), null);
+        card(R.drawable.ic_monitor, "Memória", String.format(java.util.Locale.ROOT, "%.1f GB livres de %.1f GB",
+                mi.availMem / 1e9, mi.totalMem / 1e9).replace('.', ','), null);
         section("Launcher");
         card(R.drawable.ic_home, "Usar como launcher padrão", "O Android pergunta qual launcher usar: escolha TelaPonte", v -> {
             android.app.role.RoleManager rm = getSystemService(android.app.role.RoleManager.class);
             if (rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME) && !rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME))
                 startActivityForResult(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME), 9);
-            else android(Settings.ACTION_HOME_SETTINGS);
+            else toast("O TelaPonte já é o launcher padrão");
         });
         card(R.drawable.ic_taskbar, "Barra por cima da linha de gestos", (DeskAccess.instance != null ? "Ligada" : "Desligada")
-                        + "  ·  ligue \"Barra do TelaPonte\" em Acessibilidade", v -> android(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                        + "  ·  liberação única do Android: ligue \"Barra do TelaPonte\"", v -> android(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        card(R.drawable.ic_notif, "Notificações na central do launcher", (Notifs.instance != null ? "Liberado" : "Não liberado")
+                        + "  ·  liberação única do Android: ligue \"Central de notificações do TelaPonte\"",
+                v -> android(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
     }
 
     private void network() {
@@ -478,12 +496,7 @@ public class SettingsActivity extends Activity {
         toggle(R.drawable.ic_wifi, "Wi-Fi", wm::isWifiEnabled, on -> "svc wifi " + (on ? "enable" : "disable"));
         toggle(R.drawable.ic_status, "Modo avião", () -> Settings.Global.getInt(getContentResolver(), Settings.Global.AIRPLANE_MODE_ON, 0) == 1,
                 on -> "cmd connectivity airplane-mode " + (on ? "enable" : "disable"));
-        section("Mais configurações");
-        card(R.drawable.ic_wifi, "Redes Wi-Fi", "Escolher rede, senhas salvas", v -> android(Settings.ACTION_WIFI_SETTINGS));
-        card(R.drawable.ic_wifi, "Internet", "Painel rápido de conexão", v -> android(Settings.Panel.ACTION_INTERNET_CONNECTIVITY));
-        card(R.drawable.ic_taskbar, "Ponto de acesso e compartilhamento", "Hotspot e ancoragem", v -> android(Settings.ACTION_WIRELESS_SETTINGS));
-        card(R.drawable.ic_shield, "VPN", "Conexões VPN", v -> android(Settings.ACTION_VPN_SETTINGS));
-        card(R.drawable.ic_drawer, "Uso de dados", "Quanto cada app usou", v -> android(Settings.ACTION_DATA_USAGE_SETTINGS));
+        card(R.drawable.ic_wifi, "Redes Wi-Fi", "Escolher rede e digitar a senha", v -> Desk.panel("wifi", getDisplay().getDisplayId()));
     }
 
     private void devices() {
@@ -506,26 +519,52 @@ public class SettingsActivity extends Activity {
         section("PONTEIRO DO MOUSE");
         int speed = Settings.System.getInt(getContentResolver(), "pointer_speed", 0);
         slider("Velocidade", speed, -7, 7, "", v -> shizuku("settings put system pointer_speed " + v));
-        section("Mais configurações");
-        card(R.drawable.ic_bluetooth, "Parear novo aparelho", "Lista de aparelhos Bluetooth", v -> android(Settings.ACTION_BLUETOOTH_SETTINGS));
-        card(R.drawable.ic_keyboard, "Teclado físico", "Layout e atalhos do teclado", v -> android(Settings.ACTION_HARD_KEYBOARD_SETTINGS));
-        card(R.drawable.ic_taskbar, "Aparelhos conectados", "USB, transmissão, impressão", v -> android("android.settings.CONNECTED_DEVICE_SETTINGS"));
+        card(R.drawable.ic_bluetooth, "Aparelhos pareados", "Lista e estado de cada aparelho", v -> Desk.panel("bt", getDisplay().getDisplayId()));
     }
 
     private void apps() {
-        title(null, "Aplicativos", "Apps instalados, apps padrão e permissões");
-        card(R.drawable.ic_drawer, "Apps instalados", "Desinstalar, forçar parada, limpar dados", v -> android(Settings.ACTION_APPLICATION_SETTINGS));
-        card(R.drawable.ic_home, "Apps padrão", "Navegador, launcher, SMS, telefone", v -> android(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
-        card(R.drawable.ic_notif, "Notificações dos apps", "Quais apps podem notificar", v -> android("android.settings.ALL_APPS_NOTIFICATION_SETTINGS"));
-        card(R.drawable.ic_shield, "Acesso especial", "Sobrepor outros apps, otimização de bateria", v -> android("android.settings.SPECIAL_ACCESS_SETTINGS"));
+        title(null, "Aplicativos", "Apps instalados: abrir, forçar parada e desinstalar");
+        android.content.pm.PackageManager pm = getPackageManager();
+        List<android.content.pm.ResolveInfo> all = pm.queryIntentActivities(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+        java.util.Map<android.content.pm.ResolveInfo, String> names = new java.util.HashMap<>();
+        for (android.content.pm.ResolveInfo r : all) names.put(r, r.loadLabel(pm).toString());
+        all.sort((a, b) -> names.get(a).compareToIgnoreCase(names.get(b)));
+        for (android.content.pm.ResolveInfo r : all) {
+            String pkg = r.activityInfo.packageName;
+            if (pkg.equals(getPackageName())) continue;
+            LinearLayout c = new LinearLayout(this);
+            c.setGravity(Gravity.CENTER_VERTICAL);
+            c.setPadding(px(14), px(8), px(10), px(8));
+            c.setBackground(round(CARD, 6, LINE));
+            ImageView i = new ImageView(this);
+            i.setImageDrawable(r.loadIcon(pm));
+            c.addView(i, new LinearLayout.LayoutParams(px(32), px(32)));
+            TextView t = text(names.get(r), 15, TEXT);
+            t.setPadding(px(16), 0, 0, 0);
+            c.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            android.content.ComponentName cn = new android.content.ComponentName(pkg, r.activityInfo.name);
+            c.addView(action("Abrir", v -> Desk.launch(cn, Desk.tablet())));
+            c.addView(action("Forçar parada", v -> { shizuku("am force-stop " + pkg); toast(names.get(r) + " parado"); }));
+            boolean system = (r.activityInfo.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
+            if (!system) c.addView(action("Desinstalar", v -> new android.app.AlertDialog.Builder(this)
+                    .setTitle("Desinstalar " + names.get(r) + "?")
+                    .setMessage("O app e os dados dele serão apagados.")
+                    .setPositiveButton("Desinstalar", (dlg, w) -> { shizuku("pm uninstall " + pkg); c.setVisibility(View.GONE); })
+                    .setNegativeButton("Cancelar", null).show()));
+            content.addView(c, cardLp());
+        }
     }
 
-    private void privacy() {
-        title(null, "Privacidade e segurança", "Bloqueio de tela, permissões e localização");
-        card(R.drawable.ic_shield, "Segurança", "Bloqueio de tela, biometria", v -> android(Settings.ACTION_SECURITY_SETTINGS));
-        card(R.drawable.ic_info, "Privacidade", "Gerenciador de permissões", v -> android(Settings.ACTION_PRIVACY_SETTINGS));
-        card(R.drawable.ic_monitor, "Localização", "GPS e apps com acesso", v -> android(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
-        card(R.drawable.ic_taskbar, "Acessibilidade", "Leitor de tela, ampliação, serviços", v -> android(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+    private TextView action(String label, View.OnClickListener click) {
+        TextView b = text(label, 13, TEXT);
+        b.setPadding(px(12), px(7), px(12), px(7));
+        b.setBackground(round(CHIP, 6, LINE));
+        b.setOnClickListener(click);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = px(6);
+        b.setLayoutParams(lp);
+        return b;
     }
 
     /** Abre uma tela das configurações do Android na mesma tela (tablet ou monitor) desta janela. */
