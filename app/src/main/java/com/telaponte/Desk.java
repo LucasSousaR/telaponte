@@ -98,6 +98,7 @@ final class Desk {
         d.getRealMetrics(t);
         tab = new Screen(d, t.widthPixels, t.heightPixels, t.density, false);
         screens.add(tab);
+        main().postDelayed(Desk::poll, 500);
     }
 
     /** Monta o desk no monitor (tela {@code id}); o tablet vira a outra tela. Thread principal. */
@@ -205,10 +206,13 @@ final class Desk {
         final boolean monitor;
         final Context ui;
         final WindowManager wm;
+        final int navInset, barH; // área de gestos do sistema (o fundo da barra passa por baixo dela)
         View bar, menu;
-        LinearLayout pins;
-        TextView sideBtn;
+        LinearLayout tasks;
+        TextView sideBtn, battery;
+        String tasksKey = "";
         WindowManager.LayoutParams menuLp;
+        long hiddenAt;
 
         Screen(Display d, int sw, int sh, float dp, boolean monitor) {
             this.id = d.getDisplayId();
@@ -219,20 +223,21 @@ final class Desk {
             Context dc = app.createWindowContext(d, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
             ui = new android.view.ContextThemeWrapper(dc, R.style.App);
             wm = dc.getSystemService(WindowManager.class);
+            navInset = monitor || android.os.Build.VERSION.SDK_INT < 30 ? 0
+                    : wm.getCurrentWindowMetrics().getWindowInsets().getInsets(WindowInsets.Type.navigationBars()).bottom;
+            barH = px(44) + navInset;
 
             bar = taskbar();
-            WindowManager.LayoutParams blp = overlay(ViewGroup.LayoutParams.MATCH_PARENT, px(52), Gravity.BOTTOM, false);
-            if (!monitor) blp.setFitInsetsTypes(WindowInsets.Type.systemBars()); // no tablet: acima da barra de gestos
-            wm.addView(bar, blp);
+            wm.addView(bar, overlay(ViewGroup.LayoutParams.MATCH_PARENT, barH, Gravity.BOTTOM, false));
 
             menu = startMenu();
             menu.setVisibility(View.GONE);
-            menuLp = overlay(Math.min(px(720), sw - px(32)), Math.min(px(520), sh - px(110)),
+            menuLp = overlay(Math.min(px(780), sw - px(32)), Math.min(px(560), sh - barH - px(24)),
                     Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, false);
-            menuLp.y = px(60);
+            menuLp.y = barH + px(8);
             menuLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            if (!monitor) menuLp.setFitInsetsTypes(WindowInsets.Type.systemBars());
             wm.addView(menu, menuLp);
+            refresh();
         }
 
         void remove() {
@@ -255,78 +260,154 @@ final class Desk {
             v.setBackground(round(0, 8));
             v.setOnHoverListener((x, e) -> {
                 int a = e.getAction();
-                if (a == MotionEvent.ACTION_HOVER_ENTER) ((GradientDrawable) x.getBackground()).setColor(0x33FFFFFF);
+                if (a == MotionEvent.ACTION_HOVER_ENTER) ((GradientDrawable) x.getBackground()).setColor(0x26FFFFFF);
                 else if (a == MotionEvent.ACTION_HOVER_EXIT) ((GradientDrawable) x.getBackground()).setColor(0);
                 return false;
             });
         }
 
+        /** Botão da barra: ícone branco de {@code sizeDp}, área de clique de 40dp. */
+        ImageView button(int res, float sizeDp, View.OnClickListener click) {
+            ImageView i = new ImageView(ui);
+            i.setImageResource(res);
+            int p = px((40 - sizeDp) / 2);
+            i.setPadding(p, p, p, p);
+            i.setLayoutParams(new LinearLayout.LayoutParams(px(40), px(40)));
+            i.setOnClickListener(click);
+            hover(i);
+            return i;
+        }
+
+        LinearLayout row(int gravity) {
+            LinearLayout l = new LinearLayout(ui);
+            l.setGravity(gravity | Gravity.CENTER_VERTICAL);
+            return l;
+        }
+
         View taskbar() {
-            LinearLayout b = new LinearLayout(ui);
-            b.setGravity(Gravity.CENTER_VERTICAL);
-            b.setPadding(px(10), 0, px(14), 0);
-            b.setBackgroundColor(0xE6121620);
+            LinearLayout b = row(0);
+            b.setPadding(px(12), 0, px(12), navInset);
+            b.setBackgroundColor(0xD90E1117);
 
-            ImageView start = icon(ui.getDrawable(R.drawable.ic_start));
-            start.setOnClickListener(v -> toggleMenu());
-            b.addView(start);
-            b.addView(new View(ui), new LinearLayout.LayoutParams(0, 1, 1));
+            LinearLayout left = row(Gravity.START); // navegação
+            if (!monitor) left.addView(button(R.drawable.ic_nav_recents, 20, v -> navKey("KEYCODE_APP_SWITCH")));
+            if (!monitor) left.addView(button(R.drawable.ic_nav_home, 20, v -> goHome()));
+            left.addView(button(R.drawable.ic_nav_back, 24, v -> navKey("KEYCODE_BACK")));
+            b.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
 
-            pins = new LinearLayout(ui);
-            b.addView(pins);
-            refreshPins();
-            b.addView(new View(ui), new LinearLayout.LayoutParams(0, 1, 1));
+            LinearLayout mid = row(Gravity.CENTER); // gaveta, apps fixados e abertos, recursos
+            mid.addView(button(R.drawable.ic_apps, 20, v -> toggleMenu()));
+            tasks = row(Gravity.CENTER);
+            mid.addView(tasks);
+            View sep = new View(ui);
+            sep.setBackgroundColor(0x40FFFFFF);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(px(1), px(22));
+            slp.setMargins(px(8), 0, px(8), 0);
+            mid.addView(sep, slp);
+            mid.addView(button(R.drawable.ic_settings, 22, v -> features()));
+            b.addView(mid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+            LinearLayout right = row(Gravity.END); // bandeja do sistema
+            right.addView(button(R.drawable.ic_volume, 20, v -> app.getSystemService(android.media.AudioManager.class)
+                    .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_SAME,
+                            android.media.AudioManager.FLAG_SHOW_UI)));
+            right.addView(button(R.drawable.ic_notif, 20, v -> shell("cmd statusbar expand-notifications")));
+            right.addView(button(R.drawable.ic_wifi, 20, v -> open(new Intent(
+                    android.os.Build.VERSION.SDK_INT >= 29 ? android.provider.Settings.Panel.ACTION_INTERNET_CONNECTIVITY
+                            : android.provider.Settings.ACTION_WIFI_SETTINGS))));
+            battery = new TextView(ui);
+            battery.setTextColor(0xFFF2F4F8);
+            battery.setTextSize(11);
+            battery.setBackground(round(0x33FFFFFF, 10));
+            battery.setPadding(px(7), px(1), px(7), px(1));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.setMargins(px(6), 0, px(10), 0);
+            right.addView(battery, blp);
             TextClock clock = new TextClock(ui);
             clock.setFormat24Hour("HH:mm\nEEE, dd/MM");
             clock.setFormat12Hour("HH:mm\nEEE, dd/MM");
             clock.setGravity(Gravity.END);
             clock.setTextColor(0xFFF2F4F8);
             clock.setTextSize(11);
-            b.addView(clock);
+            right.addView(clock);
+            b.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
             return b;
         }
 
-        ImageView icon(Drawable d) {
-            ImageView i = new ImageView(ui);
-            i.setImageDrawable(d);
-            i.setPadding(px(7), px(7), px(7), px(7));
-            i.setLayoutParams(new LinearLayout.LayoutParams(px(44), px(44)));
-            hover(i);
-            return i;
+        /** Apps abertos nesta tela e bateria; chamado a cada poucos segundos. */
+        void refresh() {
+            Intent bat = app.registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (bat != null) {
+                int lvl = bat.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, 0) * 100
+                        / Math.max(1, bat.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100));
+                boolean chg = bat.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0;
+                battery.setText((chg ? "⚡" : "") + lvl);
+            }
+            List<String> open = running(stacks, id);
+            List<ComponentName> show = pinned();
+            PackageManager pm = app.getPackageManager();
+            for (String p : open) {
+                boolean have = false;
+                for (ComponentName c : show) have |= c.getPackageName().equals(p);
+                Intent li = pm.getLaunchIntentForPackage(p);
+                if (!have && li != null && li.getComponent() != null && !homes().contains(p)) show.add(li.getComponent());
+            }
+            String key = show + "|" + open;
+            if (key.equals(tasksKey)) return; // nada mudou: não refaz os ícones
+            tasksKey = key;
+            tasks.removeAllViews();
+            for (ComponentName cn : show) {
+                Drawable d;
+                try { d = pm.getActivityIcon(cn); } catch (PackageManager.NameNotFoundException e) { continue; } // desinstalado
+                LinearLayout cell = new LinearLayout(ui);
+                cell.setOrientation(LinearLayout.VERTICAL);
+                cell.setGravity(Gravity.CENTER_HORIZONTAL);
+                cell.setPadding(px(5), px(4), px(5), 0);
+                hover(cell);
+                ImageView i = new ImageView(ui);
+                i.setImageDrawable(d);
+                cell.addView(i, new LinearLayout.LayoutParams(px(30), px(30)));
+                View dot = new View(ui); // marcador de app aberto
+                dot.setBackground(round(open.contains(cn.getPackageName()) ? 0xFFB8C4FF : 0, 2));
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(px(10), px(3));
+                dlp.topMargin = px(3);
+                cell.addView(dot, dlp);
+                cell.setOnClickListener(v -> launch(cn, this));
+                cell.setOnLongClickListener(v -> { togglePin(cn); return true; }); // segurar = fixar/desafixar
+                tasks.addView(cell, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(42)));
+            }
         }
 
-        void refreshPins() {
-            pins.removeAllViews();
-            PackageManager pm = app.getPackageManager();
-            for (ComponentName cn : pinned()) {
-                try {
-                    ImageView i = icon(pm.getActivityIcon(cn));
-                    i.setOnClickListener(v -> launch(cn, this));
-                    i.setOnLongClickListener(v -> { togglePin(cn); return true; });
-                    pins.addView(i);
-                } catch (PackageManager.NameNotFoundException ignored) {
-                    // app desinstalado
-                }
+        void navKey(String key) {
+            hideMenu();
+            if (Shell.ok()) shell("input -d " + id + " keyevent " + key);
+            else if (key.equals("KEYCODE_BACK")) android.widget.Toast.makeText(app, "Voltar precisa do Shizuku", android.widget.Toast.LENGTH_SHORT).show();
+        }
+
+        void goHome() {
+            hideMenu();
+            open(new Intent(app, HomeActivity.class));
+        }
+
+        void features() { // espelhar, transmitir, receber, modo desk
+            hideMenu();
+            open(new Intent(app, MainActivity.class));
+        }
+
+        void open(Intent i) {
+            try {
+                app.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        android.app.ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle());
+            } catch (Exception e) {
+                Log.w(TAG, "abrir " + i, e);
             }
         }
 
         View startMenu() {
             LinearLayout m = new LinearLayout(ui);
             m.setOrientation(LinearLayout.VERTICAL);
-            m.setPadding(px(18), px(18), px(18), px(12));
-            m.setBackground(round(0xF0181C26, 16));
-
-            EditText search = new EditText(ui);
-            search.setHint("Pesquisar apps");
-            search.setSingleLine();
-            search.setTextColor(0xFFF2F4F8);
-            search.setHintTextColor(0xFF8A93A6);
-            search.setTextSize(14);
-            search.setBackground(round(0xFF232838, 20));
-            search.setPadding(px(16), px(8), px(16), px(8));
-            search.setImeOptions(EditorInfo.IME_ACTION_GO);
-            m.addView(search);
+            m.setPadding(px(24), px(22), px(24), px(18));
+            m.setBackground(round(0xEB34373F, 24));
 
             PackageManager pm = app.getPackageManager();
             List<ResolveInfo> all = pm.queryIntentActivities(
@@ -338,9 +419,10 @@ final class Desk {
             Map<ResolveInfo, Drawable> icons = new HashMap<>();
 
             GridView grid = new GridView(ui);
-            grid.setNumColumns(6);
-            grid.setVerticalSpacing(px(6));
-            grid.setPadding(0, px(14), 0, 0);
+            grid.setNumColumns(Math.max(4, (Math.min(px(780), sw - px(32)) - px(48)) / px(92)));
+            grid.setVerticalSpacing(px(4));
+            grid.setVerticalScrollBarEnabled(false);
+            grid.setSelector(new android.graphics.drawable.ColorDrawable(0));
             BaseAdapter ad = new BaseAdapter() {
                 @Override public int getCount() { return shown.size(); }
                 @Override public Object getItem(int i) { return shown.get(i); }
@@ -352,15 +434,18 @@ final class Desk {
                         cell = new LinearLayout(ui);
                         cell.setOrientation(LinearLayout.VERTICAL);
                         cell.setGravity(Gravity.CENTER_HORIZONTAL);
-                        cell.setPadding(px(4), px(8), px(4), px(8));
+                        cell.setPadding(px(4), px(10), px(4), px(10));
                         hover(cell);
-                        cell.addView(new ImageView(ui), new LinearLayout.LayoutParams(px(40), px(40)));
+                        cell.addView(new ImageView(ui), new LinearLayout.LayoutParams(px(48), px(48)));
                         TextView t = new TextView(ui);
                         t.setTextColor(0xFFF2F4F8);
-                        t.setTextSize(11);
+                        t.setTextSize(12);
                         t.setSingleLine();
+                        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
                         t.setGravity(Gravity.CENTER);
-                        cell.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        tlp.topMargin = px(6);
+                        cell.addView(t, tlp);
                     }
                     Drawable d = icons.get(r);
                     if (d == null) icons.put(r, d = r.loadIcon(pm));
@@ -380,28 +465,32 @@ final class Desk {
             });
             m.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
-            sideBtn = new TextView(ui); // posição do monitor: clicar troca (direita → esquerda → acima → abaixo)
-            sideBtn.setTextColor(0xFF8A93A6);
+            sideBtn = new TextView(ui); // posição do monitor (só com o modo desk ligado): clicar troca
+            sideBtn.setTextColor(0xFFC9CED8);
             sideBtn.setTextSize(12);
-            sideBtn.setPadding(px(10), px(8), px(10), px(4));
+            sideBtn.setGravity(Gravity.CENTER);
+            sideBtn.setPadding(px(10), px(6), px(10), px(6));
             hover(sideBtn);
             sideBtn.setOnClickListener(v -> cycleSide());
             sideLabel();
-            LinearLayout foot = new LinearLayout(ui);
-            foot.addView(sideBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            TextView feats = new TextView(ui); // recursos: espelhar, transmitir, receber, modo desk
-            feats.setText("⚙  Recursos do TelaPonte");
-            feats.setTextColor(0xFFF2F4F8);
-            feats.setTextSize(12);
-            feats.setPadding(px(10), px(8), px(10), px(4));
-            hover(feats);
-            feats.setOnClickListener(v -> {
-                hideMenu();
-                app.startActivity(new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        android.app.ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle());
-            });
-            foot.addView(feats);
-            m.addView(foot);
+            m.addView(sideBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout foot = row(0); // pesquisa embaixo, como no DroidX; engrenagem = recursos do TelaPonte
+            foot.setBackground(round(0xFF4A4E57, 22));
+            foot.setPadding(px(18), 0, px(4), 0);
+            EditText search = new EditText(ui);
+            search.setHint("Pesquisar");
+            search.setSingleLine();
+            search.setTextColor(0xFFF2F4F8);
+            search.setHintTextColor(0xFFAAB0BC);
+            search.setTextSize(15);
+            search.setBackground(null);
+            search.setImeOptions(EditorInfo.IME_ACTION_GO);
+            foot.addView(search, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            foot.addView(button(R.drawable.ic_settings, 20, v -> features()));
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(44));
+            flp.topMargin = px(10);
+            m.addView(foot, flp);
 
             search.addTextChangedListener(new TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
@@ -412,6 +501,10 @@ final class Desk {
                     for (ResolveInfo r : all) if (labels.get(r).toLowerCase(Locale.ROOT).contains(q)) shown.add(r);
                     ad.notifyDataSetChanged();
                 }
+            });
+            search.setOnKeyListener((v, k, e) -> { // Esc / voltar fecham
+                if ((k == KeyEvent.KEYCODE_ESCAPE || k == KeyEvent.KEYCODE_BACK) && e.getAction() == KeyEvent.ACTION_UP) { hideMenu(); return true; }
+                return false;
             });
             search.setOnEditorActionListener((v, a, e) -> {
                 if (!shown.isEmpty()) { launch(component(shown.get(0)), this); hideMenu(); } // Enter abre o primeiro
@@ -426,15 +519,17 @@ final class Desk {
         }
 
         void sideLabel() {
-            sideBtn.setVisibility(display >= 0 ? View.VISIBLE : View.INVISIBLE); // só faz sentido com o monitor ligado
+            sideBtn.setVisibility(display >= 0 ? View.VISIBLE : View.GONE); // só faz sentido com o monitor ligado
             sideBtn.setText("🖥  Monitor " + SIDES[side()] + " do tablet  ·  clique para mudar");
         }
 
         void toggleMenu() {
             if (menu.getVisibility() == View.VISIBLE) { hideMenu(); return; }
+            if (SystemClock.uptimeMillis() - hiddenAt < 400) return; // o clique no botão já fechou (toque fora)
             menu.setVisibility(View.VISIBLE);
             menuLp.flags &= ~(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
-            menuLp.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
+            // NOT_TOUCH_MODAL: toques fora vão para a barra e os apps (e o menu recebe ACTION_OUTSIDE e fecha)
+            menuLp.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
             wm.updateViewLayout(menu, menuLp);
             EditText search = (EditText) menu.getTag();
             search.setText("");
@@ -444,10 +539,55 @@ final class Desk {
         void hideMenu() {
             if (menu == null || menu.getVisibility() != View.VISIBLE) return;
             menu.setVisibility(View.GONE);
+            hiddenAt = SystemClock.uptimeMillis();
             menuLp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
             menuLp.flags &= ~WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
             wm.updateViewLayout(menu, menuLp);
         }
+    }
+
+    // ---------- apps abertos (barra) ----------
+
+    private static volatile String stacks = "";
+    private static java.util.Set<String> homes;
+
+    private static void shell(String cmd) { new Thread(() -> Shell.sh(cmd)).start(); }
+
+    /** Launchers instalados: não aparecem como "abertos" na barra. */
+    private static java.util.Set<String> homes() {
+        if (homes == null) {
+            homes = new java.util.HashSet<>();
+            homes.add(app.getPackageName());
+            for (ResolveInfo r : app.getPackageManager().queryIntentActivities(
+                    new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)) homes.add(r.activityInfo.packageName);
+        }
+        return homes;
+    }
+
+    /** Lê "am stack list" a cada 3 s (pelo Shizuku) e atualiza as barras. */
+    private static void poll() {
+        new Thread(() -> {
+            String s = Shell.ok() ? Shell.sh("am stack list") : "";
+            main().post(() -> {
+                stacks = s;
+                for (Screen x : screens) x.refresh();
+            });
+        }).start();
+        main().postDelayed(Desk::poll, 3000);
+    }
+
+    private static final Pattern TASK = Pattern.compile("taskId=\\d+: ([\\w.]+)/");
+
+    /** Pacotes com tarefa na tela {@code disp}, na ordem do "am stack list" (mais recente primeiro). Puro, para o teste. */
+    static List<String> running(String stackList, int disp) {
+        List<String> out = new ArrayList<>();
+        int d = -1;
+        for (String line : stackList.split("\n")) {
+            Matcher m = ROOT.matcher(line);
+            if (m.find()) d = Integer.parseInt(m.group(2));
+            else if (d == disp && (m = TASK.matcher(line)).find() && !out.contains(m.group(1))) out.add(m.group(1));
+        }
+        return out;
     }
 
     private static SharedPreferences prefs() { return app.getSharedPreferences("desk", Context.MODE_PRIVATE); }
@@ -476,7 +616,7 @@ final class Desk {
         StringBuilder sb = new StringBuilder();
         for (ComponentName c : p) sb.append(c.flattenToString()).append(';');
         prefs().edit().putString("pins", sb.toString()).apply();
-        for (Screen s : screens) s.refreshPins();
+        for (Screen s : screens) s.refresh();
     }
 
     private static ComponentName component(ResolveInfo r) {

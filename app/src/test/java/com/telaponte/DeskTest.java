@@ -28,6 +28,18 @@ public class DeskTest {
         assertEquals(1, s.pressed); // MotionEvent.BUTTON_PRIMARY
     }
 
+    @Test public void appsAbertosPorTela() {
+        String list = "RootTask id=5 bounds=[0,0][1,1] displayId=0 userId=0\n"
+                + "  taskId=5: com.android.chrome/com.google.Main bounds=[0,0][1,1]\n"
+                + "RootTask id=6 bounds=[0,0][1,1] displayId=16 userId=0\n"
+                + "  taskId=6: com.termux/.app.TermuxActivity bounds=[0,0][1,1]\n"
+                + "RootTask id=2 bounds=[0,0][1,1] displayId=0 userId=0\n"
+                + "  taskId=3: unknown bounds=[0,0][1,1]\n"
+                + "  taskId=7: com.android.chrome/com.google.Other bounds=[0,0][1,1]\n";
+        assertEquals(java.util.Collections.singletonList("com.android.chrome"), Desk.running(list, 0));
+        assertEquals(java.util.Collections.singletonList("com.termux"), Desk.running(list, 16));
+    }
+
     @Test public void bordaDeVoltaAoTablet() {
         // monitor à direita: o tablet fica à esquerda, voltar = passar de x 0
         assertEquals(3f, Desk.overEdge(Desk.RIGHT, 2, 500, -5, 0, 1920, 1080), 0);
