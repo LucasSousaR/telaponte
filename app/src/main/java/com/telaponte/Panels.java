@@ -313,12 +313,21 @@ final class Panels {
     private static void fillNotifs(Desk.Screen s, LinearLayout list) {
         list.removeAllViews();
         if (Notifs.instance == null) { // liberação única: o Android só permite pela tela dele
-            list.addView(text(s, "Para mostrar as notificações aqui, o TelaPonte precisa de acesso a elas (uma vez só).", 13, DIM));
-            TextView ok = pill(s, "Permitir acesso", TILE_ON);
-            ok.setOnClickListener(v -> s.open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = s.px(8);
-            list.addView(ok, lp);
+            // o Android bloqueia ("configuração restrita") o acesso a notificações de apps instalados fora da loja;
+            // só o usuário desbloqueia, nas informações do app. São dois passos, uma vez só.
+            TextView a1 = pill(s, "Abrir Informações do app", TILE_ON);
+            a1.setOnClickListener(v -> s.open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + s.ui.getPackageName()))));
+            TextView a2 = pill(s, "Abrir Acesso a notificações", TILE_ON);
+            a2.setOnClickListener(v -> s.open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+            for (View v : new View[]{
+                    text(s, "Para as notificações aparecerem aqui, libere o acesso (uma vez só):", 13, DIM),
+                    text(s, "1. Em Informações do app, toque em ⋮ (canto de cima) e em \"Permitir configurações restritas\".", 13, DIM), a1,
+                    text(s, "2. Ligue o TelaPonte em Acesso a notificações.", 13, DIM), a2}) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.topMargin = s.px(8);
+                list.addView(v, lp);
+            }
             return;
         }
         List<StatusBarNotification> all = Notifs.list();

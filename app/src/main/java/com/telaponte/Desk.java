@@ -263,7 +263,7 @@ final class Desk {
             Context dc = access != null ? access : app.createWindowContext(d, type, null);
             ui = new android.view.ContextThemeWrapper(dc, R.style.App);
             wm = dc.getSystemService(WindowManager.class);
-            barH = px(44);
+            barH = px(st.template == Style.DEX ? 44 : 48);
 
             bar = taskbar();
             WindowManager.LayoutParams blp = overlay(ViewGroup.LayoutParams.MATCH_PARENT, barH, Gravity.BOTTOM, false, type);
@@ -282,6 +282,7 @@ final class Desk {
             }
             menuLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
             wm.addView(menu, menuLp);
+            acrylic(menu, st.panel(), st.template == Style.WIN10 ? 0 : st.template == Style.WIN11 ? 12 : 24);
             refresh();
         }
 
@@ -336,19 +337,28 @@ final class Desk {
         View taskbar() {
             LinearLayout b = row(0);
             b.setPadding(px(12), 0, px(12), 0);
-            b.setBackgroundColor(st.bar());
+            if (st.template == Style.DEX) b.setBackgroundColor(st.bar());
+            else { // Windows: linha fina em cima, como a borda da barra do Windows 11
+                android.graphics.drawable.LayerDrawable ld = new android.graphics.drawable.LayerDrawable(new Drawable[]{
+                        new android.graphics.drawable.ColorDrawable(0x22FFFFFF), new android.graphics.drawable.ColorDrawable(st.bar())});
+                ld.setLayerInset(1, 0, 1, 0, 0);
+                b.setBackground(ld);
+            }
 
             LinearLayout left = row(Gravity.START); // navegação (Windows 10: Iniciar no canto, antes dela)
             boolean win = st.template != Style.DEX;
             if (st.template == Style.WIN10) left.addView(button(R.drawable.ic_start, 22, v -> toggleMenu()));
-            if (!monitor) left.addView(button(R.drawable.ic_nav_recents, 20, v -> navKey("KEYCODE_APP_SWITCH")));
-            if (!monitor) left.addView(button(R.drawable.ic_nav_home, 20, v -> goHome()));
-            left.addView(button(R.drawable.ic_nav_back, 24, v -> navKey("KEYCODE_BACK")));
+            if (!win) { // Samsung DeX: navegação do Android; no Windows as janelas têm o seu próprio voltar
+                if (!monitor) left.addView(button(R.drawable.ic_nav_recents, 20, v -> navKey("KEYCODE_APP_SWITCH")));
+                if (!monitor) left.addView(button(R.drawable.ic_nav_home, 20, v -> goHome()));
+                left.addView(button(R.drawable.ic_nav_back, 24, v -> navKey("KEYCODE_BACK")));
+            }
             boolean l = st.iconsLeft(); // Windows 10: ícones logo depois da navegação
             b.addView(left, new LinearLayout.LayoutParams(l ? ViewGroup.LayoutParams.WRAP_CONTENT : 0, ViewGroup.LayoutParams.MATCH_PARENT, l ? 0 : 1));
 
             LinearLayout mid = row(l ? Gravity.START : Gravity.CENTER); // gaveta, apps fixados e abertos, configurações
-            if (st.template != Style.WIN10) mid.addView(button(win ? R.drawable.ic_start : R.drawable.ic_apps, win ? 22 : 20, v -> toggleMenu()));
+            if (st.template != Style.WIN10) mid.addView(button(win ? R.drawable.ic_start : R.drawable.ic_apps, win ? 24 : 20, v -> toggleMenu()));
+            if (win) mid.addView(button(R.drawable.ic_search, 20, v -> toggleMenu()));
             tasks = row(Gravity.CENTER);
             mid.addView(tasks);
             View sep = new View(ui);
@@ -401,12 +411,14 @@ final class Desk {
             PackageManager pm = app.getPackageManager();
             for (String p : open) {
                 boolean have = false;
-                for (ComponentName c : show) have |= c.getPackageName().equals(p);
+                for (ComponentName c : show) have |= key(c).equals(p);
+                if (have) continue;
+                if (p.equals(BROWSER)) { show.add(new ComponentName(app.getPackageName(), BROWSER)); continue; }
                 Intent li = pm.getLaunchIntentForPackage(p);
-                if (!have && li != null && li.getComponent() != null && !homes().contains(p)) show.add(li.getComponent());
+                if (li != null && li.getComponent() != null && !homes().contains(p)) show.add(li.getComponent());
             }
             StringBuilder k = new StringBuilder();
-            for (ComponentName c : show) k.append(c.flattenToShortString()).append(open.contains(c.getPackageName()) ? "*;" : ";");
+            for (ComponentName c : show) k.append(c.flattenToShortString()).append(open.contains(key(c)) ? "*;" : ";");
             String key = k.toString();
             if (key.equals(tasksKey) || popup) return; // nada mudou (ou há um menu ancorado num ícone): não refaz
             tasksKey = key;
@@ -423,7 +435,7 @@ final class Desk {
                 i.setImageDrawable(d);
                 cell.addView(i, new LinearLayout.LayoutParams(px(st.barIcon()), px(st.barIcon())));
                 View dot = new View(ui); // marcador de app aberto
-                dot.setBackground(round(open.contains(cn.getPackageName()) ? 0xFFB8C4FF : 0, 2));
+                dot.setBackground(round(open.contains(key(cn)) ? 0xFFB8C4FF : 0, 2));
                 LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(px(10), px(3));
                 dlp.topMargin = px(3);
                 cell.addView(dot, dlp);
@@ -436,17 +448,19 @@ final class Desk {
 
         /** Menu do app (botão direito ou segurar), como num desktop. */
         void appMenu(View anchor, ComponentName cn) {
-            String pkg = cn.getPackageName();
+            String pkg = key(cn);
             Map<String, Runnable> m = new java.util.LinkedHashMap<>();
             m.put("Abrir", () -> launch(cn, this, false));
             if (Shell.ok()) m.put("Abrir em tela cheia", () -> launch(cn, this, true));
             for (Screen o : screens) if (o != this) m.put(o.monitor ? "Abrir no monitor" : "Abrir no tablet", () -> launch(cn, o, false));
             m.put(pinned().contains(cn) ? "Desafixar da barra" : "Fixar na barra", () -> togglePin(cn));
             m.put(desktop().contains(cn) ? "Remover da área de trabalho" : "Adicionar à área de trabalho", () -> toggleDesktop(cn));
-            if (Shell.ok() && running(stacks, id).contains(pkg)) m.put("Fechar", () -> close(pkg, id));
-            m.put("Informações do app", () -> open(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    android.net.Uri.parse("package:" + pkg))));
-            m.put("Desinstalar", () -> open(new Intent(Intent.ACTION_DELETE, android.net.Uri.parse("package:" + pkg))));
+            if (Shell.ok() && running(stacks, id).contains(pkg)) {
+                m.put("Minimizar", () -> new Thread(() -> Windows.minimize(pkg, id)).start());
+                m.put(maxed.containsKey(pkg + "@" + id) ? "Restaurar" : "Maximizar", () -> maximize(pkg, this));
+                m.put("Fechar", () -> close(pkg, id));
+            }
+            m.put("Gerenciar aplicativos", () -> settings(7));
             popup(anchor, m);
         }
 
@@ -524,6 +538,7 @@ final class Desk {
             lp.y = barH + px(8);
             fly = box;
             wm.addView(box, lp);
+            acrylic(box, st.panel(), 12);
         }
 
         void closeFly() {
@@ -597,7 +612,21 @@ final class Desk {
             Map<ResolveInfo, String> labels = new HashMap<>();
             for (ResolveInfo r : all) labels.put(r, r.loadLabel(pm).toString());
             Collections.sort(all, (a, b) -> labels.get(a).compareToIgnoreCase(labels.get(b)));
-            List<ResolveInfo> shown = new ArrayList<>(all);
+            boolean w11 = st.template == Style.WIN11;
+            List<ResolveInfo> pins = new ArrayList<>(); // Windows 11: abre em "Fixados" (barra + área de trabalho)
+            if (w11) {
+                List<ComponentName> fav = pinned();
+                fav.addAll(desktop());
+                for (ComponentName c : fav) for (ResolveInfo r : all)
+                    if (component(r).equals(c) && !pins.contains(r)) pins.add(r);
+                for (ResolveInfo r : all) { // Navegador do launcher primeiro, depois completa até 3 linhas
+                    if (pins.size() >= 18) break;
+                    if (r.activityInfo.name.equals(BROWSER) && !pins.contains(r)) pins.add(0, r);
+                }
+                for (ResolveInfo r : all) if (pins.size() < 18 && !pins.contains(r)) pins.add(r);
+            }
+            boolean[] allApps = {!w11};
+            List<ResolveInfo> shown = new ArrayList<>(w11 ? pins : all);
             Map<ResolveInfo, Drawable> icons = new HashMap<>();
 
             GridView grid = new GridView(ui);
@@ -645,10 +674,64 @@ final class Desk {
                 }
             };
             grid.setAdapter(ad);
+            TextView[] head = new TextView[2];
+            if (w11) {
+                if (st.template == Style.WIN11) grid.setNumColumns(6);
+                LinearLayout h = row(0); // "Fixados"            [Todos os apps ›]
+                h.setPadding(px(8), 0, 0, px(8));
+                head[0] = new TextView(ui);
+                head[0].setText("Fixados");
+                head[0].setTextColor(0xFFF2F4F8);
+                head[0].setTextSize(15);
+                head[0].setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                h.addView(head[0], new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                head[1] = new TextView(ui);
+                head[1].setText("Todos os apps  ›");
+                head[1].setTextColor(0xFFF2F4F8);
+                head[1].setTextSize(12);
+                head[1].setPadding(px(12), px(5), px(12), px(5));
+                head[1].setBackground(round(0x1FFFFFFF, 6));
+                head[1].setOnClickListener(v -> {
+                    allApps[0] = !allApps[0];
+                    head[0].setText(allApps[0] ? "Todos os apps" : "Fixados");
+                    head[1].setText(allApps[0] ? "‹  Voltar" : "Todos os apps  ›");
+                    grid.setNumColumns(allApps[0] ? 1 : 6);
+                    shown.clear();
+                    shown.addAll(allApps[0] ? all : pins);
+                    ad.notifyDataSetChanged();
+                });
+                h.addView(head[1]);
+                m.addView(h);
+            }
             m.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            if (w11) { // rodapé: usuário e energia
+                View line = new View(ui);
+                line.setBackgroundColor(0x1FFFFFFF);
+                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1);
+                llp.setMargins(-px(24), px(10), -px(24), px(8));
+                m.addView(line, llp);
+                LinearLayout f = row(0);
+                TextView av = new TextView(ui);
+                String who = android.os.Build.MODEL;
+                av.setText(who.substring(0, 1).toUpperCase(Locale.ROOT));
+                av.setGravity(Gravity.CENTER);
+                av.setTextColor(0xFFFFFFFF);
+                av.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                av.setBackground(round(0xFF4F7CFF, 16));
+                f.addView(av, new LinearLayout.LayoutParams(px(32), px(32)));
+                TextView name = new TextView(ui);
+                name.setText(who);
+                name.setTextColor(0xFFF2F4F8);
+                name.setTextSize(13);
+                name.setPadding(px(12), 0, 0, 0);
+                f.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                f.addView(button(R.drawable.ic_settings, 20, v -> { hideMenu(); settings(0); }));
+                f.addView(button(R.drawable.ic_power, 20, this::power));
+                m.addView(f);
+            }
 
             LinearLayout foot = row(0); // pesquisa embaixo, como no DroidX; engrenagem = recursos do TelaPonte
-            foot.setBackground(round(0x26FFFFFF, st.template == Style.WIN11 ? 8 : 22));
+            foot.setBackground(round(st.template == Style.WIN11 ? 0x40000000 : 0x26FFFFFF, st.template == Style.WIN11 ? 22 : 22));
             foot.setPadding(px(18), 0, px(4), 0);
             EditText search = new EditText(ui);
             search.setHint("Pesquisar");
@@ -659,7 +742,14 @@ final class Desk {
             search.setBackground(null);
             search.setImeOptions(EditorInfo.IME_ACTION_GO);
             foot.addView(search, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            foot.addView(button(R.drawable.ic_settings, 20, v -> features()));
+            if (st.template == Style.WIN11) { // lupa à esquerda; configurações ficam no rodapé
+                ImageView lupa = new ImageView(ui);
+                lupa.setImageResource(R.drawable.ic_search);
+                lupa.setAlpha(0.7f);
+                foot.addView(lupa, 0, new LinearLayout.LayoutParams(px(18), px(18)));
+                search.setPadding(px(12), 0, 0, 0);
+                search.setHint("Pesquisar aplicativos");
+            } else foot.addView(button(R.drawable.ic_settings, 20, v -> features()));
             LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(44));
             if (st.template == Style.WIN11) { // Windows 11: pesquisa em cima
                 flp.bottomMargin = px(14);
@@ -675,7 +765,9 @@ final class Desk {
                 @Override public void afterTextChanged(Editable s) {
                     String q = s.toString().toLowerCase(Locale.ROOT).trim();
                     shown.clear();
-                    for (ResolveInfo r : all) if (labels.get(r).toLowerCase(Locale.ROOT).contains(q)) shown.add(r);
+                    if (q.isEmpty() && !allApps[0]) shown.addAll(pins);
+                    else for (ResolveInfo r : all) if (labels.get(r).toLowerCase(Locale.ROOT).contains(q)) shown.add(r);
+                    if (head[0] != null) head[0].setText(q.isEmpty() ? (allApps[0] ? "Todos os apps" : "Fixados") : "Resultados");
                     ad.notifyDataSetChanged();
                 }
             });
@@ -693,6 +785,32 @@ final class Desk {
             });
             m.setTag(search);
             return m;
+        }
+
+        /** Botão de energia do menu iniciar (pelo Shizuku). */
+        void power(View anchor) {
+            Map<String, Runnable> m = new java.util.LinkedHashMap<>();
+            m.put("Bloquear", () -> sh("input keyevent 223"));
+            m.put("Reiniciar", () -> sh("svc power reboot"));
+            m.put("Desligar", () -> sh("svc power shutdown"));
+            popup(anchor, m);
+        }
+
+        /** Acrílico do Windows: desfoca o que está atrás, só na área da janela (se o aparelho suportar). */
+        void acrylic(View v, int color, float radiusDp) {
+            if (android.os.Build.VERSION.SDK_INT < 31 || !wm.isCrossWindowBlurEnabled()) return;
+            v.post(() -> {
+                try { // ViewRootImpl.createBackgroundBlurDrawable: o mesmo que Window.setBackgroundBlurRadius usa
+                    Object root = View.class.getMethod("getViewRootImpl").invoke(v);
+                    Drawable d = (Drawable) root.getClass().getMethod("createBackgroundBlurDrawable").invoke(root);
+                    d.getClass().getMethod("setBlurRadius", int.class).invoke(d, px(36));
+                    d.getClass().getMethod("setCornerRadius", float.class).invoke(d, (float) px(radiusDp));
+                    d.getClass().getMethod("setColor", int.class).invoke(d, (color & 0xFFFFFF) | 0xB8000000);
+                    v.setBackground(d);
+                } catch (Exception e) {
+                    Log.w(TAG, "sem desfoque", e);
+                }
+            });
         }
 
         void toggleMenu() {
@@ -754,7 +872,14 @@ final class Desk {
         main().postDelayed(Desk::poll, 3000);
     }
 
-    private static final Pattern TASK = Pattern.compile("taskId=\\d+: ([\\w.]+)/");
+    private static final Pattern TASK = Pattern.compile("taskId=\\d+: ([\\w.]+)/([\\w.]+)");
+
+    /** Chave da janela: o pacote; para as telas do próprio TelaPonte (Navegador), o nome da classe. */
+    static String key(ComponentName cn) {
+        return cn.getPackageName().equals(app.getPackageName()) ? cn.getClassName() : cn.getPackageName();
+    }
+
+    static final String BROWSER = "com.telaponte.BrowserActivity";
 
     /** Pacotes com tarefa na tela {@code disp}, na ordem do "am stack list" (mais recente primeiro). Puro, para o teste. */
     static List<String> running(String stackList, int disp) {
@@ -763,7 +888,10 @@ final class Desk {
         for (String line : stackList.split("\n")) {
             Matcher m = ROOT.matcher(line);
             if (m.find()) d = Integer.parseInt(m.group(2));
-            else if (d == disp && (m = TASK.matcher(line)).find() && !out.contains(m.group(1))) out.add(m.group(1));
+            else if (d == disp && (m = TASK.matcher(line)).find()) {
+                String k = m.group(2).equals(BROWSER) ? BROWSER : m.group(1);
+                if (!out.contains(k)) out.add(k);
+            }
         }
         return out;
     }
@@ -854,13 +982,27 @@ final class Desk {
         }).start();
     }
 
+    /** Janelas maximizadas pelo menu da barra: tamanho para restaurar. */
+    static final Map<String, android.graphics.Rect> maxed = new java.util.concurrent.ConcurrentHashMap<>();
+
+    static void maximize(String pkg, Screen s) {
+        new Thread(() -> {
+            String k = pkg + "@" + s.id;
+            android.graphics.Rect now = Windows.bounds(pkg, s.id);
+            if (maxed.containsKey(k)) { Windows.resize(pkg, s.id, maxed.remove(k)); return; }
+            if (now != null) maxed.put(k, now);
+            android.graphics.Rect full = new android.graphics.Rect(0, 0, s.sw, s.sh - s.barH);
+            if (!Windows.isWindow(pkg, s.id)) Windows.toWindow(pkg, s.id, full); else Windows.resize(pkg, s.id, full);
+        }).start();
+    }
+
     static void launch(ComponentName cn, Screen s, boolean full) {
         int id = s.id;
         int off = (cascade++ % 6) * s.px(32), x = s.sw / 8 + off, y = s.sh / 12 + off;
         // janela com menos de 600dp: Chrome e outros mudam para o layout de celular. Nesse caso, ocupa a área acima da barra
         String bounds = s.sw * 3 / 5 / s.dp < 640 || s.sh * 2 / 3 / s.dp < 600 ? "0 0 " + s.sw + " " + (s.sh - s.barH)
                 : x + " " + y + " " + (x + s.sw * 3 / 5) + " " + (y + s.sh * 2 / 3);
-        String pkg = cn.getPackageName();
+        String pkg = key(cn);
         if (!Shell.ok()) { // sem Shizuku: abre normal (tela cheia) na tela pedida
             app.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(cn)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
@@ -874,8 +1016,10 @@ final class Desk {
                     + Shell.sh("am start --display " + id + " --windowingMode " + (full ? 1 : 5) + " -f 0x10200000 -n " + cn.flattenToShortString()).trim());
             if (full) return; // tela cheia: sem posição de janela
             // ponytail: posição em cascata a cada abertura; lembrar posição por app quando incomodar
-            String here = taskOf(Shell.sh("am stack list"), pkg, id, true);
-            if (here != null) Shell.sh("am task resize " + here + " " + bounds);
+            String[] b = bounds.split(" ");
+            android.graphics.Rect r = new android.graphics.Rect(Integer.parseInt(b[0]), Integer.parseInt(b[1]), Integer.parseInt(b[2]), Integer.parseInt(b[3]));
+            if (!Windows.isWindow(pkg, id)) Windows.toWindow(pkg, id, r); // já estava em tela cheia: vira janela com _ □ X
+            else if (!maxed.containsKey(pkg + "@" + id)) Windows.resize(pkg, id, r);
         }).start();
     }
 
@@ -890,7 +1034,8 @@ final class Desk {
             if (m.find()) {
                 root = m.group(1);
                 disp = Integer.parseInt(m.group(2));
-            } else if (root != null && (disp == desk) == onDesk && line.contains("taskId=") && line.contains(": " + pkg + "/")) {
+            } else if (root != null && (disp == desk) == onDesk && line.contains("taskId=")
+                    && (line.contains(": " + pkg + "/") || line.contains("/" + pkg + " "))) {
                 return root;
             }
         }
