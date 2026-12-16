@@ -10,7 +10,6 @@ import android.content.pm.ServiceInfo;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.graphics.PixelFormat;
-import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.media.Image;
 import android.media.ImageReader;
@@ -128,10 +127,8 @@ public class SendService extends Service {
         VirtualDisplay vd = null;
         try {
             UsbManager um = getSystemService(UsbManager.class);
-            UsbDevice d = UsbMonitor.find(um);
-            if (d == null) throw new IOException("monitor USB não encontrado");
             DisplayMetrics dm = realMetrics();
-            UsbMonitor u = usb = new UsbMonitor(um, d, dm.widthPixels, dm.heightPixels, sharp); // modo no formato desta tela
+            UsbMonitor u = usb = UsbMonitor.open(um, dm.widthPixels, dm.heightPixels, sharp); // modo no formato desta tela
             u.onLost = () -> running = false;
             // fill: captura no formato desta tela (sem faixas) e o UsbMonitor estica até o modo do chip
             int cw = u.w, ch = u.h;

@@ -48,6 +48,27 @@ class UsbMonitor {
         return null;
     }
 
+    /**
+     * Abre o monitor tentando algumas vezes: logo ao plugar, o chip às vezes aparece com uma interface
+     * extra de armazenamento (o "CD de driver") e recusa os comandos; segundos depois se reapresenta.
+     */
+    static UsbMonitor open(UsbManager um, int srcW, int srcH, boolean sharp) throws IOException {
+        IOException last = null;
+        for (int i = 0; i < 4; i++) {
+            UsbDevice d = find(um);
+            if (d != null && um.hasPermission(d)) {
+                try {
+                    return new UsbMonitor(um, d, srcW, srcH, sharp);
+                } catch (IOException e) {
+                    last = e;
+                    Log.w(TAG, "tentativa " + (i + 1) + " falhou: " + e.getMessage());
+                }
+            }
+            try { Thread.sleep(1500); } catch (InterruptedException ie) { break; }
+        }
+        throw last != null ? last : new IOException("monitor USB não encontrado (ou sem permissão)");
+    }
+
     final int w, h;
     private final UsbDeviceConnection conn;
     private final UsbInterface ctl, vid;   // controle (interface 0, HID) e vídeo (onde está o bulk OUT)

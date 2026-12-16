@@ -258,7 +258,7 @@ public class MainActivity extends Activity {
             status.setText("Ligando o monitor USB…");
             new Thread(() -> {
                 try {
-                    usb = new UsbMonitor(um, dev, 0, 0, sharp); // ponytail: formato da origem ainda desconhecido; usa o do monitor
+                    usb = UsbMonitor.open(um, 0, 0, sharp); // ponytail: formato da origem ainda desconhecido; usa o do monitor
                     usb.onLost = () -> runOnUiThread(() -> status.setText("Monitor USB desconectado"));
                 } catch (Exception e) {
                     runOnUiThread(() -> status.setText("Monitor USB: " + e.getMessage()));
