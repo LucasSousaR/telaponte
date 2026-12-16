@@ -17,7 +17,7 @@ public class HomeActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         View v = new View(this);
-        v.setOnLongClickListener(x -> { startActivity(new Intent(this, MainActivity.class)); return true; });
+        registerForContextMenu(v); // botão direito (ou segurar) no fundo: menu do desktop
         setContentView(v);
         if (android.os.Build.VERSION.SDK_INT >= 30) { // como no DroidX: sem barras do sistema (a bandeja fica na barra de tarefas)
             getWindow().getInsetsController().hide(android.view.WindowInsets.Type.systemBars()); // nem a linha dos gestos
@@ -45,5 +45,19 @@ public class HomeActivity extends Activity {
 
     @Override public void onBackPressed() {
         // launcher: voltar não fecha a tela inicial
+    }
+
+    @Override public void onCreateContextMenu(android.view.ContextMenu m, View v, android.view.ContextMenu.ContextMenuInfo info) {
+        m.add("Aplicativos").setOnMenuItemClickListener(i -> { Desk.toggleTabletMenu(); return true; });
+        m.add("Recursos do TelaPonte").setOnMenuItemClickListener(i -> go(new Intent(this, MainActivity.class)));
+        m.add("Mudar papel de parede").setOnMenuItemClickListener(i ->
+                go(Intent.createChooser(new Intent(Intent.ACTION_SET_WALLPAPER), "Papel de parede")));
+        m.add("Configurações de tela").setOnMenuItemClickListener(i -> go(new Intent(Settings.ACTION_DISPLAY_SETTINGS)));
+        m.add("Configurações").setOnMenuItemClickListener(i -> go(new Intent(Settings.ACTION_SETTINGS)));
+    }
+
+    private boolean go(Intent i) {
+        startActivity(i);
+        return true;
     }
 }

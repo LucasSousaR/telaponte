@@ -101,6 +101,11 @@ final class Desk {
         main().postDelayed(Desk::poll, 500);
     }
 
+    /** Botão direito no fundo da tela inicial: menu de aplicativos. */
+    static void toggleTabletMenu() {
+        if (tab != null) tab.toggleMenu();
+    }
+
     /** O serviço de acessibilidade ligou (ou desligou): refaz a barra do tablet com ele. */
     static void rebuildTablet(Context ctx) {
         if (tab == null) return; // ainda não é o launcher: HomeActivity monta depois
@@ -226,6 +231,8 @@ final class Desk {
         String tasksKey = "";
         WindowManager.LayoutParams menuLp;
         long hiddenAt;
+        boolean popup; // menu do app aberto
+        View pop;
 
         Screen(Display d, int sw, int sh, float dp, boolean monitor) {
             this.id = d.getDisplayId();
@@ -256,6 +263,7 @@ final class Desk {
         }
 
         void remove() {
+            closePopup();
             for (View v : new View[]{menu, bar}) {
                 try { if (v != null) wm.removeView(v); } catch (Exception ignored) {}
             }
@@ -370,8 +378,10 @@ final class Desk {
                 Intent li = pm.getLaunchIntentForPackage(p);
                 if (!have && li != null && li.getComponent() != null && !homes().contains(p)) show.add(li.getComponent());
             }
-            String key = show + "|" + open;
-            if (key.equals(tasksKey)) return; // nada mudou: não refaz os ícones
+            StringBuilder k = new StringBuilder();
+            for (ComponentName c : show) k.append(c.flattenToShortString()).append(open.contains(c.getPackageName()) ? "*;" : ";");
+            String key = k.toString();
+            if (key.equals(tasksKey) || popup) return; // nada mudou (ou há um menu ancorado num ícone): não refaz
             tasksKey = key;
             tasks.removeAllViews();
             for (ComponentName cn : show) {
@@ -391,9 +401,66 @@ final class Desk {
                 dlp.topMargin = px(3);
                 cell.addView(dot, dlp);
                 cell.setOnClickListener(v -> launch(cn, this));
-                cell.setOnLongClickListener(v -> { togglePin(cn); return true; }); // segurar = fixar/desafixar
+                cell.setOnLongClickListener(v -> { appMenu(v, cn); return true; });   // segurar (dedo)
+                cell.setOnContextClickListener(v -> { appMenu(v, cn); return true; }); // botão direito do mouse
                 tasks.addView(cell, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(42)));
             }
+        }
+
+        /** Menu do app (botão direito ou segurar), como num desktop. */
+        void appMenu(View anchor, ComponentName cn) {
+            String pkg = cn.getPackageName();
+            Map<String, Runnable> m = new java.util.LinkedHashMap<>();
+            m.put("Abrir", () -> launch(cn, this, false));
+            if (Shell.ok()) m.put("Abrir em tela cheia", () -> launch(cn, this, true));
+            for (Screen o : screens) if (o != this) m.put(o.monitor ? "Abrir no monitor" : "Abrir no tablet", () -> launch(cn, o, false));
+            m.put(pinned().contains(cn) ? "Desafixar da barra" : "Fixar na barra", () -> togglePin(cn));
+            if (Shell.ok() && running(stacks, id).contains(pkg)) m.put("Fechar", () -> close(pkg, id));
+            m.put("Informações do app", () -> open(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + pkg))));
+            m.put("Desinstalar", () -> open(new Intent(Intent.ACTION_DELETE, android.net.Uri.parse("package:" + pkg))));
+            popup(anchor, m);
+        }
+
+        /** Menu flutuante numa janela sobreposta (o PopupMenu do Android fecha sozinho nas janelas da barra). */
+        void popup(View anchor, Map<String, Runnable> items) {
+            closePopup();
+            LinearLayout l = new LinearLayout(ui);
+            l.setOrientation(LinearLayout.VERTICAL);
+            l.setPadding(px(4), px(4), px(4), px(4));
+            l.setBackground(round(0xF22A2D34, 12));
+            for (Map.Entry<String, Runnable> e : items.entrySet()) {
+                TextView t = new TextView(ui);
+                t.setText(e.getKey());
+                t.setTextColor(0xFFF2F4F8);
+                t.setTextSize(14);
+                t.setPadding(px(14), px(9), px(24), px(9));
+                hover(t);
+                t.setOnClickListener(v -> { closePopup(); hideMenu(); e.getValue().run(); });
+                l.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            l.setOnTouchListener((v, e) -> { // clicar fora fecha
+                if (e.getAction() == MotionEvent.ACTION_OUTSIDE) closePopup();
+                return false;
+            });
+            l.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+            int pw = l.getMeasuredWidth(), ph = l.getMeasuredHeight();
+            int[] at = new int[2];
+            anchor.getLocationOnScreen(at);
+            WindowManager.LayoutParams lp = overlay(pw, ph, Gravity.TOP | Gravity.START, false, type);
+            lp.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+            lp.x = Math.max(0, Math.min(sw - pw, at[0]));
+            lp.y = at[1] - ph - px(6) >= 0 ? at[1] - ph - px(6) : at[1] + anchor.getHeight(); // acima do ícone, se couber
+            pop = l;
+            popup = true;
+            wm.addView(l, lp);
+        }
+
+        void closePopup() {
+            if (pop == null) return;
+            try { wm.removeView(pop); } catch (Exception ignored) {}
+            pop = null;
+            popup = false;
         }
 
         void navKey(String key) {
@@ -457,6 +524,7 @@ final class Desk {
                         cell.setGravity(Gravity.CENTER_HORIZONTAL);
                         cell.setPadding(px(4), px(10), px(4), px(10));
                         hover(cell);
+                        cell.setOnContextClickListener(x -> { appMenu(x, (ComponentName) x.getTag()); return true; }); // botão direito
                         cell.addView(new ImageView(ui), new LinearLayout.LayoutParams(px(48), px(48)));
                         TextView t = new TextView(ui);
                         t.setTextColor(0xFFF2F4F8);
@@ -472,6 +540,7 @@ final class Desk {
                     if (d == null) icons.put(r, d = r.loadIcon(pm));
                     ((ImageView) cell.getChildAt(0)).setImageDrawable(d);
                     ((TextView) cell.getChildAt(1)).setText(labels.get(r));
+                    cell.setTag(component(r));
                     return cell;
                 }
             };
@@ -481,7 +550,7 @@ final class Desk {
                 hideMenu();
             });
             grid.setOnItemLongClickListener((p, v, i, id) -> {
-                togglePin(component(shown.get(i))); // segurar = fixar/desafixar na barra
+                appMenu(v, component(shown.get(i))); // segurar = menu do app
                 return true;
             });
             m.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
@@ -651,7 +720,21 @@ final class Desk {
      * (ex.: Termux no tablet), traz a tarefa. Tudo pelo shell: só o "am start --windowingMode" põe em janela
      * uma tarefa que já existe.
      */
-    static void launch(ComponentName cn, Screen s) {
+    static void launch(ComponentName cn, Screen s) { launch(cn, s, false); }
+
+    /** Fecha as janelas do pacote nesta tela (como o X da janela). */
+    static void close(String pkg, int display) {
+        new Thread(() -> {
+            for (int i = 0; i < 5; i++) { // uma tarefa por vez
+                String t = taskOf(Shell.sh("am stack list"), pkg, display, true);
+                if (t == null) break;
+                Shell.sh("am stack remove " + t);
+            }
+            main().post(() -> { for (Screen x : screens) x.tasksKey = ""; });
+        }).start();
+    }
+
+    static void launch(ComponentName cn, Screen s, boolean full) {
         int id = s.id;
         int off = (cascade++ % 6) * s.px(32), x = s.sw / 8 + off, y = s.sh / 12 + off;
         String bounds = x + " " + y + " " + (x + s.sw * 3 / 5) + " " + (y + s.sh * 2 / 3);
@@ -666,7 +749,8 @@ final class Desk {
             String away = taskOf(Shell.sh("am stack list"), pkg, id, false);
             if (away != null) Shell.sh("am display move-stack " + away + " " + id);
             Log.i(TAG, "abrir " + cn.flattenToShortString() + " na tela " + id + (away != null ? " (trazido da outra)" : "") + ": "
-                    + Shell.sh("am start --display " + id + " --windowingMode 5 -f 0x10200000 -n " + cn.flattenToShortString()).trim());
+                    + Shell.sh("am start --display " + id + " --windowingMode " + (full ? 1 : 5) + " -f 0x10200000 -n " + cn.flattenToShortString()).trim());
+            if (full) return; // tela cheia: sem posição de janela
             // ponytail: posição em cascata a cada abertura; lembrar posição por app quando incomodar
             String here = taskOf(Shell.sh("am stack list"), pkg, id, true);
             if (here != null) Shell.sh("am task resize " + here + " " + bounds);
