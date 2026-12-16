@@ -187,18 +187,24 @@ public class SendService extends Service {
                 w = usb.w;
                 h = usb.h;
             }
+            int[] wall = Desk.wallpaper(w, h);
+            if (usb != null) usb.wallpaper = wall;
             UsbMonitor u = usb;
             File dbg = new File(getFilesDir(), "desk.png");
-            long[] lastDbg = {0};
+            Handler frames = new Handler(ht.getLooper());
+            Bitmap[] latest = {null};
+            Runnable save = () -> savePng(latest[0], wall, dbg);
             ir = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
-            int iw = w, ih = h;
+            int ih = h;
             ir.setOnImageAvailableListener(r -> {
                 Image img = r.acquireLatestImage();
                 if (img == null) return;
                 if (u != null) u.submitRgba(img);
-                else if (SystemClock.uptimeMillis() - lastDbg[0] > 2000) { // sem monitor: quadro em PNG para depurar via adb
-                    lastDbg[0] = SystemClock.uptimeMillis();
-                    savePng(img, iw, ih, dbg);
+                else { // sem monitor: o quadro mais recente vira PNG (no máximo 2 por segundo) para depurar via adb
+                    Image.Plane p = img.getPlanes()[0];
+                    if (latest[0] == null) latest[0] = Bitmap.createBitmap(p.getRowStride() / p.getPixelStride(), ih, Bitmap.Config.ARGB_8888);
+                    latest[0].copyPixelsFromBuffer(p.getBuffer());
+                    if (!frames.hasCallbacks(save)) frames.postDelayed(save, 500);
                 }
                 img.close();
             }, new Handler(ht.getLooper()));
@@ -231,13 +237,17 @@ public class SendService extends Service {
         }
     }
 
-    private static void savePng(Image img, int w, int h, File f) {
-        Image.Plane p = img.getPlanes()[0];
-        Bitmap b = Bitmap.createBitmap(p.getRowStride() / p.getPixelStride(), h, Bitmap.Config.ARGB_8888);
-        b.copyPixelsFromBuffer(p.getBuffer());
+    private static void savePng(Bitmap b, int[] wall, File f) {
+        int w = b.getWidth(), h = b.getHeight();
+        int[] px = new int[w * h];
+        b.getPixels(px, 0, w, 0, 0, w, h);
+        int ww = Math.min(w, wall.length / h);
+        for (int y = 0; y < h; y++)  // mesmo fundo que vai para o monitor
+            for (int x = 0; x < ww; x++) if (px[y * w + x] >>> 24 == 0) px[y * w + x] = wall[y * ww + x];
+        b = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
         File tmp = new File(f.getPath() + ".tmp");
         try (FileOutputStream out = new FileOutputStream(tmp)) {
-            Bitmap.createBitmap(b, 0, 0, w, h).compress(Bitmap.CompressFormat.PNG, 90, out);
+            b.compress(Bitmap.CompressFormat.PNG, 90, out); // pode sobrar stride à direita: é só depuração
         } catch (IOException ignored) {}
         tmp.renameTo(f); // o adb nunca lê um PNG pela metade
     }

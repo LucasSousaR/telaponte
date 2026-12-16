@@ -15,8 +15,9 @@ public class DeskTest {
             + "  taskId=7001: com.android.chrome/com.google.android.apps.chrome.Main bounds=[0,0][1920,1080]\n";
 
     @Test public void moveTarefaDoTabletParaODesk() {
-        assertEquals("am display move-stack 6007 15", Desk.moveCmd(LIST, "com.termux", 15));
-        assertNull(Desk.moveCmd(LIST, "com.android.chrome", 15)); // já está no desk
-        assertNull(Desk.moveCmd(LIST, "com.termux.x11", 15));     // não está aberto
+        assertEquals("6007", Desk.taskOf(LIST, "com.termux", 15, false));
+        assertNull(Desk.taskOf(LIST, "com.android.chrome", 15, false)); // já está no desk
+        assertEquals("7001", Desk.taskOf(LIST, "com.android.chrome", 15, true));
+        assertNull(Desk.taskOf(LIST, "com.termux.x11", 15, false));     // não está aberto
     }
 }

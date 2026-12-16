@@ -75,6 +75,8 @@ class UsbMonitor {
     private final UsbEndpoint out;
     private final byte[] shown, packet, cur; // cur: quadro UYVY atual montado pelo produtor RGBA
     private byte[] lastRgba;
+    /** Modo desk: fundo (w x h, ARGB) desenhado onde a tela não tem janela (alfa 0). */
+    volatile int[] wallpaper;
     private int[] xmap, ymap;
     private int mapW, mapH, mapRs;
     private final UsbRequest[] reqs = new UsbRequest[INFLIGHT];
@@ -299,7 +301,8 @@ class UsbMonitor {
             for (int x = 0; x < w; x++) xmap[x] = (int) ((long) x * iw / w) * ps; // deslocamento em bytes
             for (int y = 0; y < h; y++) ymap[y] = (int) ((long) y * ih / h);
             mapW = iw; mapH = ih; mapRs = rs;
-            lastRgba = new byte[ih * rs]; // zeros: alfa 0 ≠ captura → tudo muda
+            lastRgba = new byte[ih * rs];
+            java.util.Arrays.fill(lastRgba, (byte) 1); // nunca igual à captura (nem ao fundo transparente) → tudo muda
         }
         int top = -1, bot = -1, left = rowBytes, right = -1;
         for (int y = 0; y < ih; y++) {
@@ -315,11 +318,17 @@ class UsbMonitor {
         if (top < 0) return; // nada mudou
         int sx0 = left / ps, sx1 = right / ps + 1;                     // pixels da captura (fim exclusivo)
         int[] d = scaleRect(sx0, top, sx1, bot + 1, iw, ih, w, h);      // pixels do monitor
+        int[] wp = wallpaper;
         for (int dy = d[1]; dy < d[3]; dy++) {
             int base = ymap[dy] * rs;
             for (int dx = d[0], o = (dy * w + dx) * 2; dx < d[2]; dx += 2, o += 4) {
                 int i = base + xmap[dx], j = base + xmap[dx + 1];
-                pair(cur, o, b[i] & 255, b[i + 1] & 255, b[i + 2] & 255, b[j] & 255, b[j + 1] & 255, b[j + 2] & 255);
+                if (wp != null && (b[i + 3] == 0 || b[j + 3] == 0)) { // fundo do desk aparece onde não há janela
+                    int c0 = b[i + 3] == 0 ? wp[dy * w + dx] : rgb(b, i), c1 = b[j + 3] == 0 ? wp[dy * w + dx + 1] : rgb(b, j);
+                    pair(cur, o, c0 >> 16 & 255, c0 >> 8 & 255, c0 & 255, c1 >> 16 & 255, c1 >> 8 & 255, c1 & 255);
+                } else {
+                    pair(cur, o, b[i] & 255, b[i + 1] & 255, b[i + 2] & 255, b[j] & 255, b[j + 1] & 255, b[j + 2] & 255);
+                }
             }
         }
         for (int y = top; y <= bot; y++)
@@ -334,6 +343,8 @@ class UsbMonitor {
         return new int[]{(int) ((long) x0 * w / iw) & ~1, (int) ((long) y0 * h / ih),
                 Math.min(w, (dx1 + 1) & ~1), Math.min(h, dy1)};
     }
+
+    private static int rgb(byte[] b, int i) { return (b[i] & 255) << 16 | (b[i + 1] & 255) << 8 | (b[i + 2] & 255); }
 
     static void rgbToUyvy(int[] px, byte[] out, int count) {
         for (int i = 0, o = 0; i + 1 < count; i += 2, o += 4) {

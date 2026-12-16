@@ -1,6 +1,5 @@
 package com.telaponte;
 
-import android.app.ActivityOptions;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -8,7 +7,6 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.PixelFormat;
-import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
@@ -339,35 +337,30 @@ final class Desk {
 
     // ---------- abrir apps ----------
 
-    /** Abre o app no monitor, em janela. Se ele já estiver aberto no tablet (ex.: Termux), traz a tarefa para cá. */
+    /**
+     * Abre o app no monitor, em janela. Se ele já estiver aberto no tablet (ex.: Termux), traz a tarefa para cá.
+     * Tudo pelo shell: só o "am start --windowingMode" põe em janela uma tarefa que já existe.
+     */
     static void launch(ComponentName cn) {
         int id = display;
+        int off = (cascade++ % 6) * px(32), x = w / 8 + off, y = h / 12 + off;
+        String bounds = x + " " + y + " " + (x + w * 3 / 5) + " " + (y + h * 2 / 3);
+        String pkg = cn.getPackageName();
         new Thread(() -> {
-            try {
-                String cmd = moveCmd(Shell.sh("am stack list"), cn.getPackageName(), id);
-                if (cmd != null) Log.i(TAG, cmd + " → " + Shell.sh(cmd).trim());
-            } catch (Exception e) {
-                Log.w(TAG, "mover tarefa", e);
-            }
-            main().post(() -> {
-                Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(cn)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-                ActivityOptions o = ActivityOptions.makeBasic().setLaunchDisplayId(id);
-                int off = (cascade++ % 6) * px(32), x = w / 8 + off, y = h / 12 + off;
-                o.setLaunchBounds(new Rect(x, y, x + w * 3 / 5, y + h * 2 / 3)); // com janelas livres ligadas: abre em janela
-                try {
-                    app.startActivity(i, o.toBundle());
-                } catch (Exception e) {
-                    Log.w(TAG, "abrir " + cn, e);
-                }
-            });
+            String away = taskOf(Shell.sh("am stack list"), pkg, id, false);
+            if (away != null) Shell.sh("am display move-stack " + away + " " + id);
+            Log.i(TAG, "abrir " + cn.flattenToShortString() + (away != null ? " (trazido do tablet)" : "") + ": "
+                    + Shell.sh("am start --display " + id + " --windowingMode 5 -f 0x10200000 -n " + cn.flattenToShortString()).trim());
+            // ponytail: posição em cascata a cada abertura; lembrar posição por app quando incomodar
+            String here = taskOf(Shell.sh("am stack list"), pkg, id, true);
+            if (here != null) Shell.sh("am task resize " + here + " " + bounds);
         }).start();
     }
 
     private static final Pattern ROOT = Pattern.compile("RootTask id=(\\d+).*?displayId=(\\d+)");
 
-    /** Lê "am stack list" e devolve o comando que move a tarefa do pacote para o desk, ou null. */
-    static String moveCmd(String stackList, String pkg, int desk) {
+    /** Lê "am stack list": id da tarefa do pacote que está (onDesk) ou não está no desk; null se não houver. */
+    static String taskOf(String stackList, String pkg, int desk, boolean onDesk) {
         String root = null;
         int disp = -1;
         for (String line : stackList.split("\n")) {
@@ -375,11 +368,28 @@ final class Desk {
             if (m.find()) {
                 root = m.group(1);
                 disp = Integer.parseInt(m.group(2));
-            } else if (root != null && disp != desk && line.contains("taskId=") && line.contains(": " + pkg + "/")) {
-                return "am display move-stack " + root + " " + desk;
+            } else if (root != null && (disp == desk) == onDesk && line.contains("taskId=") && line.contains(": " + pkg + "/")) {
+                return root;
             }
         }
         return null;
+    }
+
+    /** Fundo do desk: degradê escuro com brilho, no estilo dos launchers desktop. */
+    static int[] wallpaper(int w, int h) {
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(b);
+        android.graphics.Paint p = new android.graphics.Paint();
+        p.setShader(new android.graphics.LinearGradient(0, 0, w, h, 0xFF0B1230, 0xFF2A1250, android.graphics.Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w, h, p);
+        p.setShader(new android.graphics.RadialGradient(w * 0.72f, h * 0.35f, h * 0.8f, 0x664F7CFF, 0x004F7CFF, android.graphics.Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w, h, p);
+        p.setShader(new android.graphics.RadialGradient(w * 0.2f, h * 0.85f, h * 0.6f, 0x44C040FF, 0x00C040FF, android.graphics.Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w, h, p);
+        int[] px = new int[w * h];
+        b.getPixels(px, 0, w, 0, 0, w, h);
+        b.recycle();
+        return px;
     }
 
     // ---------- mouse e teclado ----------
@@ -413,6 +423,7 @@ final class Desk {
     }
 
     static void click(int button) {
+        Log.i(TAG, "clique " + button + " em " + Math.round(cx) + "," + Math.round(cy));
         press(button, true);
         press(button, false);
     }

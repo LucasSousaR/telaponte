@@ -30,7 +30,7 @@ import rikka.shizuku.SystemServiceHelper;
 final class Shell {
     // PUBLIC | OWN_CONTENT_ONLY | SUPPORTS_TOUCH | DESTROY_CONTENT_ON_REMOVAL | SHOULD_SHOW_SYSTEM_DECORATIONS
     // | TRUSTED | OWN_DISPLAY_GROUP | ALWAYS_UNLOCKED | OWN_FOCUS (foco próprio: o tablet não perde o teclado)
-    static final int FLAGS = 1 | 8 | 64 | 256 | 512 | 1024 | 2048 | 4096 | 16384;
+    static final int FLAGS = 1 | 8 | 64 | 256 | 1024 | 2048 | 4096 | 16384;
 
     private static Object dms, ims, callback;
     private static Method inject, setDisplayId, setActionButton;
