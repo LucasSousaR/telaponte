@@ -33,9 +33,7 @@ final class Shell {
     static final int FLAGS = 1 | 8 | 64 | 256 | 1024 | 2048 | 4096 | 16384;
 
     private static Object dms, ims, callback;
-    private static Method inject, setDisplayId, setActionButton;
     private static volatile int display = -1;
-    private static long downTime;
 
     private static Object service(String iface, String name) throws Exception {
         IBinder b = new ShizukuBinderWrapper(SystemServiceHelper.getSystemService(name));
@@ -52,10 +50,6 @@ final class Shell {
         if (Build.VERSION.SDK_INT >= 28) HiddenApiBypass.addHiddenApiExemptions("");
         release();
         dms = service("android.hardware.display.IDisplayManager", "display");
-        ims = service("android.hardware.input.IInputManager", "input");
-        inject = method(ims, "injectInputEvent", 2);
-        setDisplayId = InputEvent.class.getMethod("setDisplayId", int.class);
-        setActionButton = MotionEvent.class.getMethod("setActionButton", int.class);
 
         // o sistema só guarda o binder do callback (para saber quando este app morre); um Binder vazio basta
         Class<?> cbType = Class.forName("android.hardware.display.IVirtualDisplayCallback");
@@ -82,41 +76,6 @@ final class Shell {
         }
         callback = null;
         display = -1;
-    }
-
-    static void mouse(int action, int buttons, int actionButton, float x, float y, float vs, float hs) {
-        long now = SystemClock.uptimeMillis();
-        if (action == MotionEvent.ACTION_DOWN) downTime = now;
-        MotionEvent.PointerProperties p = new MotionEvent.PointerProperties();
-        p.id = 0;
-        p.toolType = MotionEvent.TOOL_TYPE_MOUSE;
-        MotionEvent.PointerCoords c = new MotionEvent.PointerCoords();
-        c.x = x;
-        c.y = y;
-        c.pressure = buttons != 0 ? 1 : 0;
-        c.setAxisValue(MotionEvent.AXIS_VSCROLL, vs);
-        c.setAxisValue(MotionEvent.AXIS_HSCROLL, hs);
-        MotionEvent e = MotionEvent.obtain(downTime, now, action, 1, new MotionEvent.PointerProperties[]{p},
-                new MotionEvent.PointerCoords[]{c}, 0, buttons, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE, 0);
-        try {
-            if (actionButton != 0) setActionButton.invoke(e, actionButton);
-        } catch (Exception ignored) {
-            // sem actionButton o clique ainda funciona como toque
-        }
-        send(e);
-        e.recycle();
-    }
-
-    static void key(KeyEvent e) { send(e); }
-
-    private static void send(InputEvent e) {
-        if (display < 0) return;
-        try {
-            setDisplayId.invoke(e, display);
-            inject.invoke(ims, e, 0); // 0 = assíncrono
-        } catch (Exception ex) {
-            android.util.Log.w(Desk.TAG, "injetar " + e, ex); // evento descartado
-        }
     }
 
     /** Processo como shell; a saída chega pelo getInputStream(). */

@@ -46,8 +46,8 @@ import java.util.regex.Pattern;
 /**
  * Modo desk: área de trabalho estendida em duas telas — o monitor USB (tela criada pelo Shell via Shizuku)
  * e o próprio tablet. Cada tela tem barra de tarefas e menu iniciar (janelas sobrepostas). O mouse Bluetooth
- * anda no tablet normalmente; ao encostar na borda do lado do monitor, a BridgeActivity o captura e o cursor
- * passa a ser desenhado no monitor. Tudo estático e na thread principal: só existe um desk por vez.
+ * anda no tablet normalmente; ao encostar na borda do lado do monitor, o ponteiro do próprio Android passa para
+ * o monitor (pointerOn, como no DroidX); a borda do monitor do lado do tablet o traz de volta. Tudo estático e na thread principal: só existe um desk por vez.
  */
 final class Desk {
     static final String TAG = "TelaPonteDesk";
@@ -56,36 +56,33 @@ final class Desk {
     /** Lado do monitor em relação ao tablet. */
     static final int RIGHT = 0, LEFT = 1, TOP = 2, BOTTOM = 3;
     static final String[] SIDES = {"à direita", "à esquerda", "acima", "abaixo"};
-    static final float EXIT_PUSH = 40;   // ajuste: quanto empurrar contra a borda do monitor para voltar ao tablet
     static final long REENTER_MS = 700;  // depois de voltar, o ponteiro está na borda: não reentrar logo
 
     static int display = -1, w, h;       // monitor
-    static float cx, cy;                  // cursor no monitor
     static volatile boolean bridged;      // mouse está no monitor
-    private static int buttons, cascade;
-    private static float push;
+    private static int cascade;
     private static long backAt;
     private static Context app;
     private static Screen mon, tab; // monitor (só no modo desk) e tablet (sempre, é o launcher)
     private static final List<Screen> screens = new ArrayList<>();
-    private static View cursor, edge;
-    private static WindowManager.LayoutParams cursorLp;
+    private static View edge, monEdge;
     private static WindowManager wm0;
     private static Handler main() { return new Handler(Looper.getMainLooper()); }
 
     /** Desliga o monitor do desk (a barra do tablet continua: é o launcher). Qualquer thread. */
     static void stop() {
+        bridged = false;
         Shell.release();
-        RawMouse.stop();
+        int was = display;
         main().post(() -> {
-            if (BridgeActivity.current != null) BridgeActivity.current.finish();
+            try { if (monEdge != null) mon.wm.removeView(monEdge); } catch (Exception ignored) {} // a tela já pode ter sumido
             if (mon != null) { mon.remove(); screens.remove(mon); }
-            try { if (cursor != null) mon.wm.removeView(cursor); } catch (Exception ignored) {} // a tela já pode ter sumido
             try { if (edge != null) wm0.removeView(edge); } catch (Exception ignored) {}
-            cursor = edge = null;
+            edge = monEdge = null;
             mon = null;
             display = -1;
             for (Screen x : screens) x.sideLabel();
+            if (was >= 0) new Thread(Desk::cleanup).start(); // mouse de volta ao tablet, opção como era
         });
     }
 
@@ -121,26 +118,14 @@ final class Desk {
         display = id;
         w = width;
         h = height;
-        cx = w / 2f;
-        cy = h / 2f;
         DisplayManager dm = app.getSystemService(DisplayManager.class);
         mon = new Screen(dm.getDisplay(id), w, h, dpi / 160f, true);
         screens.add(mon);
         Display tablet = dm.getDisplay(Display.DEFAULT_DISPLAY);
 
-        ImageView arrow = new ImageView(mon.ui); // por último: acima da barra e do menu
-        arrow.setImageResource(R.drawable.cursor);
-        cursor = arrow;
-        cursorLp = overlay(mon.px(22), mon.px(22), Gravity.TOP | Gravity.START, false);
-        cursorLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
-        cursor.setVisibility(View.GONE); // só aparece com o mouse no monitor
-        mon.wm.addView(cursor, cursorLp);
-        placeCursor();
-
         wm0 = app.createWindowContext(tablet, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
                 .getSystemService(WindowManager.class);
         addEdge();
-        RawMouse.start();
         for (Screen x : screens) x.sideLabel();
         String[] edge = {"direita", "esquerda", "de cima", "de baixo"};
         android.widget.Toast.makeText(app, "Monitor " + SIDES[side()] + " do tablet: leve o mouse para a borda " + edge[side()]
@@ -172,31 +157,38 @@ final class Desk {
         if (!vertical) lp.setFitInsetsTypes(WindowInsets.Type.systemBars());
         lp.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
         wm0.addView(edge, lp);
+
+        // no monitor, a borda do lado do tablet: o ponteiro encostou → volta para o tablet
+        try { if (monEdge != null) mon.wm.removeView(monEdge); } catch (Exception ignored) {}
+        monEdge = new View(mon.ui);
+        monEdge.setOnHoverListener((v, e) -> {
+            int a = e.getAction();
+            if ((a == MotionEvent.ACTION_HOVER_ENTER || a == MotionEvent.ACTION_HOVER_MOVE) && bridged
+                    && SystemClock.uptimeMillis() - backAt > REENTER_MS) backToTablet();
+            return true;
+        });
+        int far = s == RIGHT ? Gravity.START : s == LEFT ? Gravity.END : s == TOP ? Gravity.BOTTOM : Gravity.TOP;
+        WindowManager.LayoutParams mlp = vertical
+                ? overlay(2, ViewGroup.LayoutParams.MATCH_PARENT, far | Gravity.TOP, false)
+                : overlay(ViewGroup.LayoutParams.MATCH_PARENT, 2, far, false);
+        mlp.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+        mon.wm.addView(monEdge, mlp);
     }
 
-    /** Ponteiro entra no monitor pela borda oposta à do tablet, na mesma posição relativa {@code f}. */
+    /** O ponteiro encostou na borda do tablet: mouse e teclado passam para o monitor (ponteiro nativo). */
     private static void enter(float f) {
-        int s = side(), m = 4;
-        if (s == RIGHT || s == LEFT) { cx = s == RIGHT ? m : w - 1 - m; cy = f * h; }
-        else { cy = s == TOP ? h - 1 - m : m; cx = f * w; }
-        push = 0;
+        if (bridged) return;
         bridged = true;
-        RawMouse.start(); // se a leitura do mouse caiu, volta aqui
-        placeCursor();
-        app.startActivity(new Intent(app, BridgeActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+        backAt = SystemClock.uptimeMillis();
+        new Thread(() -> pointerOn(true)).start();
     }
 
-    /** Chamado quando a BridgeActivity fecha: o mouse voltou ao tablet. */
-    static void left() {
+    /** O ponteiro encostou na borda do monitor do lado do tablet: mouse e teclado voltam. */
+    private static void backToTablet() {
         bridged = false;
         backAt = SystemClock.uptimeMillis();
-        if (cursor != null) cursor.setVisibility(View.GONE);
         if (mon != null) mon.hideMenu();
-    }
-
-    static void cursorShown() {
-        if (cursor != null) cursor.setVisibility(View.VISIBLE);
+        new Thread(() -> pointerOn(false)).start();
     }
 
     private static void cycleSide() {
@@ -796,85 +788,35 @@ final class Desk {
         return px;
     }
 
-    // ---------- mouse e teclado no monitor ----------
+    // ---------- ponteiro do Android no monitor (como o DroidX) ----------
 
-    private static void placeCursor() {
-        if (cursor == null) return;
-        cursorLp.x = Math.round(cx);
-        cursorLp.y = Math.round(cy);
-        mon.wm.updateViewLayout(cursor, cursorLp);
-    }
+    static final String FORCE = "force_desktop_mode_on_external_displays";
 
     /**
-     * Quanto o movimento passa da borda do monitor que dá para o tablet (positivo = empurrando para fora).
-     * Puro, para o teste.
+     * No Android 14 o ponteiro do mouse fica numa tela só; com o "modo desktop forçado em telas externas" ligado,
+     * o sistema o põe na tela externa em janelas (o monitor). Ligar/desligar e mexer 1 px no tamanho da tela
+     * (para o sistema recalcular) leva o ponteiro nativo de uma tela para a outra em ~0,3 s. Bloqueia.
      */
-    static float overEdge(int side, float cx, float cy, float dx, float dy, int w, int h) {
-        float nx = cx + dx, ny = cy + dy;
-        switch (side) {
-            case RIGHT: return -nx;           // tablet à esquerda do monitor
-            case LEFT: return nx - (w - 1);
-            case TOP: return ny - (h - 1);    // tablet abaixo do monitor
-            default: return -ny;
-        }
+    private static void pointerOn(boolean monitor) {
+        int d = display;
+        if (d < 0) return;
+        Shell.sh("settings put global " + FORCE + " " + (monitor ? 1 : 0)
+                + "; wm size " + w + "x" + (h - 1) + " -d " + d + "; wm size reset -d " + d);
+        Log.i(TAG, "mouse no " + (monitor ? "monitor" : "tablet"));
     }
 
-    /** Move o cursor; devolve true quando o mouse deve voltar ao tablet (empurrou a borda o bastante). */
-    static boolean moveOrLeave(float dx, float dy) {
-        if (display < 0) return true;
-        float over = overEdge(side(), cx, cy, dx, dy, w, h);
-        if (over > 0 && buttons == 0) {
-            push += over;
-            if (push > EXIT_PUSH) return true;
-        } else {
-            push = 0;
-        }
-        cx = Math.max(0, Math.min(w - 1, cx + dx));
-        cy = Math.max(0, Math.min(h - 1, cy + dy));
-        placeCursor();
-        mouse(buttons != 0 ? MotionEvent.ACTION_MOVE : MotionEvent.ACTION_HOVER_MOVE, 0, 0, 0);
-        return false;
+    /** Guarda o valor original da opção (devolvido no fim do desk). Bloqueia. */
+    static void saveForce(Context ctx) {
+        if (app == null) app = ctx.getApplicationContext();
+        if (!prefs().contains("force")) prefs().edit().putString("force", Shell.sh("settings get global " + FORCE).trim()).commit();
+        Shell.sh("settings put global " + FORCE + " 0"); // o desk começa com o mouse no tablet
     }
 
-    static final float MOUSE_SPEED = 1.2f; // ajuste: velocidade do cursor no monitor
-
-    /** Um relatório do mouse bruto (RawMouse), com o mouse no monitor. Thread principal. */
-    static void raw(int dx, int dy, int wheel, int hwheel, int pressed, int released) {
-        if (!bridged) return;
-        if ((dx != 0 || dy != 0) && moveOrLeave(dx * MOUSE_SPEED, dy * MOUSE_SPEED)) {
-            if (BridgeActivity.current != null) BridgeActivity.current.finish(); // empurrou a borda: volta ao tablet
-            return;
-        }
-        for (int b = 1; b <= 4; b <<= 1) {
-            if ((pressed & b) != 0) press(b, true);
-            if ((released & b) != 0) press(b, false);
-        }
-        if (wheel != 0 || hwheel != 0) scroll(wheel, hwheel);
-    }
-
-    static void press(int button, boolean down) {
-        if (down) {
-            boolean first = buttons == 0;
-            buttons |= button;
-            if (first) mouse(MotionEvent.ACTION_DOWN, 0, 0, 0);
-            mouse(MotionEvent.ACTION_BUTTON_PRESS, button, 0, 0);
-            if (first) Log.i(TAG, "clique " + button + " em " + Math.round(cx) + "," + Math.round(cy));
-        } else if ((buttons & button) != 0) {
-            buttons &= ~button;
-            mouse(MotionEvent.ACTION_BUTTON_RELEASE, button, 0, 0);
-            if (buttons == 0) mouse(MotionEvent.ACTION_UP, 0, 0, 0);
-        }
-    }
-
-    static void scroll(float v, float hz) {
-        mouse(MotionEvent.ACTION_SCROLL, 0, v, hz);
-    }
-
-    private static void mouse(int action, int actionButton, float v, float hz) {
-        if (display >= 0) Shell.mouse(action, buttons, actionButton, cx, cy, v, hz);
-    }
-
-    static void key(KeyEvent e) {
-        if (display >= 0) Shell.key(e);
+    /** Devolve a opção ao valor de antes do desk (também se um desk anterior caiu). Bloqueia. */
+    static void cleanup() {
+        if (display >= 0 || !prefs().contains("force") || !Shell.ok()) return;
+        String v = prefs().getString("force", "null");
+        Shell.sh(v.equals("null") ? "settings delete global " + FORCE : "settings put global " + FORCE + " " + v);
+        prefs().edit().remove("force").commit();
     }
 }

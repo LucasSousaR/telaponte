@@ -41,6 +41,7 @@ public class HomeActivity extends Activity {
             return;
         }
         Desk.showTablet(this);
+        new Thread(Desk::cleanup).start(); // mouse preso numa tela de um desk que caiu
     }
 
     @Override public void onBackPressed() {
