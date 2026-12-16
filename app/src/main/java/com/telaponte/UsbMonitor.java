@@ -12,6 +12,8 @@ import android.util.Log;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Monitor/adaptador USB com chip MacroSilicon MS91xx (o mesmo do app "MS Display").
@@ -53,11 +55,13 @@ class UsbMonitor {
     private volatile boolean full = true;
     private volatile boolean closed;
     private int pX0, pY0, pX1, pY1;
-    private int sent;        // retângulo do envio anterior (o chip tem buffer duplo)
+    private int sent, statFrames;
+    private long statT0, statBytes;
+    private float statUsbMs;        // retângulo do envio anterior (o chip tem buffer duplo)
     volatile Runnable onLost;              // chamado se o USB cair
 
-    /** sharp = resolução nativa do monitor; senão o modo de mesmo formato com largura <= FAST_MAX_WIDTH. */
-    UsbMonitor(UsbManager um, UsbDevice d, boolean sharp) throws IOException {
+    /** srcW/srcH = tela que será mostrada (0 = desconhecida, usa o formato do monitor). Ver pickMode. */
+    UsbMonitor(UsbManager um, UsbDevice d, int srcW, int srcH, boolean sharp) throws IOException {
         Log.i(TAG, "abrindo " + describe(d));
         conn = um.openDevice(d);
         if (conn == null) throw new IOException("sem permissão para o USB");
@@ -87,11 +91,17 @@ class UsbMonitor {
         if (vid.getAlternateSetting() != 0 && !conn.setInterface(vid))
             throw new IOException("não consegui ativar a configuração alternativa " + vid.getAlternateSetting());
 
-        int[] nat = nativeSize();
-        int[] mode = pickMode(nat[0], nat[1], sharp);
+        byte[] edid = readEdid();
+        List<int[]> sup = supportedModes(edid);
+        int[] nat = sup.isEmpty() ? new int[]{1920, 1080} : sup.get(0); // 1º = descritor nativo (se estiver na tabela)
+        if (srcW <= 0) { srcW = nat[0]; srcH = nat[1]; }
+        int[] mode = pickMode(sup, srcW, srcH, nat[0], nat[1], sharp);
+        StringBuilder ms = new StringBuilder();
+        for (int[] m : sup) ms.append(m[0]).append('x').append(m[1]).append(' ');
+        Log.i(TAG, "modos aceitos pelo monitor: " + ms + "| origem " + srcW + "x" + srcH);
         w = mode[0];
         h = mode[1];
-        Log.i(TAG, "monitor USB nativo " + nat[0] + "x" + nat[1] + ", usando " + w + "x" + h + " modo 0x" + Integer.toHexString(mode[2]));
+        Log.i(TAG, "usando " + w + "x" + h + " modo 0x" + Integer.toHexString(mode[2]));
         try {
             Log.i(TAG, "porta de vídeo (0x31)=" + read(0x0031) + " status (0x32)=" + read(0x0032)
                     + " reg30=" + read(0x0030) + " reg33=" + read(0x0033));
@@ -110,33 +120,72 @@ class UsbMonitor {
         new Thread(this::loop, "usb-monitor").start();
     }
 
-    /** Escolhe o modo do chip. Prioriza mesma proporção do monitor, para não cortar nem distorcer. */
-    static int[] pickMode(int nw, int nh, boolean sharp) {
-        int[] best = null;
-        for (int[] m : MODES) {
-            boolean sameAspect = (long) m[0] * nh == (long) m[1] * nw;
-            if (sharp ? (m[0] == nw && m[1] == nh) : (sameAspect && m[0] <= FAST_MAX_WIDTH))
-                if (best == null || m[0] > best[0]) best = m;
-        }
-        if (best != null) return best;
-        return sharp ? new int[]{1920, 1080, 0x81} : new int[]{1280, 720, 0x4f};
+    /**
+     * Escolhe o modo do chip entre os que o monitor aceita (EDID).
+     * Prefere o MESMO formato da tela de origem: a imagem vai sem faixas pretas e o monitor amplia o
+     * sinal HDMI para a tela toda. Sem modo nesse formato, usa o formato do próprio monitor.
+     * sharp = maior modo possível; senão o maior com largura <= FAST_MAX_WIDTH.
+     */
+    static int[] pickMode(List<int[]> supported, int srcW, int srcH, int nw, int nh, boolean sharp) {
+        int[] m = bestWithAspect(supported, Math.max(srcW, srcH), Math.min(srcW, srcH), sharp);
+        if (m == null) m = bestWithAspect(supported, nw, nh, sharp);
+        if (m == null) m = sharp ? new int[]{1920, 1080, 0x81} : new int[]{1280, 720, 0x4f};
+        return m;
     }
 
-    /** Resolução preferida do monitor (EDID, primeiro descritor de timing). Falha = 1920x1080. */
-    private int[] nativeSize() {
-        try {
-            byte[] edid = new byte[72];
-            for (int i = 0; i < edid.length; i++) edid[i] = (byte) read(0xC000 + i);
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < 16; i++) sb.append(String.format("%02x ", edid[i]));
-            Log.i(TAG, "EDID início: " + sb);
-            if ((edid[0] & 0xff) == 0 && (edid[1] & 0xff) == 0xff) { // cabeçalho EDID 00 FF FF ...
-                int hw = (edid[56] & 0xff) | ((edid[58] & 0xf0) << 4);
-                int hh = (edid[59] & 0xff) | ((edid[61] & 0xf0) << 4);
-                if (hw > 0 && hh > 0) return new int[]{hw, hh};
+    private static int[] bestWithAspect(List<int[]> supported, int aw, int ah, boolean sharp) {
+        int[] best = null, smallest = null;
+        for (int[] m : supported) {
+            if (Math.abs((float) m[0] / m[1] - (float) aw / ah) > 0.01f) continue;
+            if (smallest == null || m[0] < smallest[0]) smallest = m;
+            if (!sharp && m[0] > FAST_MAX_WIDTH) continue;
+            if (best == null || m[0] > best[0]) best = m;
+        }
+        return best != null ? best : smallest;
+    }
+
+    /** Modos da tabela do chip que o monitor declara no EDID (timing nativo, estabelecidos, padrão). */
+    static List<int[]> supportedModes(byte[] e) {
+        List<int[]> wh = new ArrayList<>();
+        if (e == null || (e[0] & 0xff) != 0 || (e[1] & 0xff) != 0xff) { // sem EDID: modos seguros
+            wh.add(new int[]{1920, 1080});
+            wh.add(new int[]{1280, 720});
+        } else {
+            // descritores de timing detalhado (54, 72, 90, 108); clock 0 = não é timing
+            for (int o = 54; o <= 108; o += 18)
+                if ((e[o] | e[o + 1]) != 0)
+                    wh.add(new int[]{(e[o + 2] & 0xff) | ((e[o + 4] & 0xf0) << 4), (e[o + 5] & 0xff) | ((e[o + 7] & 0xf0) << 4)});
+            int est = ((e[35] & 0xff) << 8) | (e[36] & 0xff);
+            if ((est & 0x2000) != 0) wh.add(new int[]{640, 480});
+            if ((est & 0x0100) != 0) wh.add(new int[]{800, 600});
+            if ((est & 0x0008) != 0) wh.add(new int[]{1024, 768});
+            if ((est & 0x0001) != 0) wh.add(new int[]{1280, 1024});
+            for (int i = 38; i < 54; i += 2) { // timings padrão: largura e proporção
+                int b0 = e[i] & 0xff, b1 = e[i + 1] & 0xff;
+                if (b0 <= 1) continue;
+                int x = (b0 + 31) * 8, ar = b1 >> 6;
+                wh.add(new int[]{x, ar == 0 ? x * 10 / 16 : ar == 1 ? x * 3 / 4 : ar == 2 ? x * 4 / 5 : x * 9 / 16});
             }
-        } catch (IOException ex) { Log.w(TAG, "EDID falhou", ex); }
-        return new int[]{1920, 1080};
+        }
+        List<int[]> out = new ArrayList<>();
+        for (int[] s : wh)            // ordem do EDID: o 1º é o nativo
+            for (int[] m : MODES)
+                if (m[0] == s[0] && m[1] == s[1] && !out.contains(m)) { out.add(m); break; }
+        return out;
+    }
+
+    private byte[] readEdid() {
+        try {
+            byte[] e = new byte[128];
+            for (int i = 0; i < e.length; i++) e[i] = (byte) read(0xC000 + i);
+            StringBuilder sb = new StringBuilder();
+            for (byte b : e) sb.append(String.format("%02x", b));
+            Log.i(TAG, "EDID: " + sb);
+            return e;
+        } catch (IOException ex) {
+            Log.w(TAG, "EDID falhou", ex);
+            return null;
+        }
     }
 
     private void setResolution(int w, int h, int mode) throws IOException {
@@ -299,13 +348,22 @@ class UsbMonitor {
         for (int i = 0; i < 6; i++) k[p++] = 0;
 
         int chunk = CHUNK;
+        long t0 = System.nanoTime();
         for (int off = 0; off < p; ) {
             int n = conn.bulkTransfer(out, k, off, Math.min(chunk, p - off), 2000);
             if (n <= 0) throw new IOException("bulk falhou (retorno " + n + ") em " + off + "/" + p);
             off += n;
         }
-        if (sent++ < 3 || sent % 100 == 0)
-            Log.i(TAG, "quadro " + sent + ": " + rw + "x" + rh + " em (" + sx0 + "," + sy0 + "), " + p + " bytes");
+        statUsbMs += (System.nanoTime() - t0) / 1e6f;
+        statFrames++;
+        statBytes += p;
+        if (sent++ < 3 || sent % 100 == 0) {
+            long now = System.nanoTime(), ms = (now - statT0) / 1_000_000;
+            Log.i(TAG, "quadro " + sent + ": " + rw + "x" + rh + " em (" + sx0 + "," + sy0 + "), " + p + " bytes"
+                    + (statT0 > 0 ? String.format(" | últimos: %.1f MB/s, %.1f quadros/s, %.0f ms de USB por quadro",
+                    statBytes / 1e3 / Math.max(1, ms), statFrames * 1000f / Math.max(1, ms), statUsbMs / Math.max(1f, statFrames)) : ""));
+            statT0 = now; statBytes = 0; statFrames = 0; statUsbMs = 0;
+        }
     }
 
     /**

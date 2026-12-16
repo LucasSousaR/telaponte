@@ -105,7 +105,7 @@ public class MainActivity extends Activity {
         });
 
         Switch sharp = findViewById(R.id.sharp);
-        sharp.setChecked(getPreferences(MODE_PRIVATE).getBoolean("sharp", false));
+        sharp.setChecked(getPreferences(MODE_PRIVATE).getBoolean("sharp", true));
         sharp.setOnCheckedChangeListener((v, on) -> getPreferences(MODE_PRIVATE).edit().putBoolean("sharp", on).apply());
 
         findViewById(R.id.recv).setOnClickListener(v -> startReceiver());
@@ -172,7 +172,7 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int req, int result, Intent data) {
         if ((req != REQ_CAPTURE && req != REQ_CAPTURE_USB) || result != RESULT_OK) return;
         Intent i = new Intent(this, SendService.class).putExtra("code", result).putExtra("data", data)
-                .putExtra("sharp", getPreferences(MODE_PRIVATE).getBoolean("sharp", false));
+                .putExtra("sharp", getPreferences(MODE_PRIVATE).getBoolean("sharp", true));
         if (req == REQ_CAPTURE) i.putExtra("host", ipField.getText().toString().trim()); // sem host = USB local
         startForegroundService(i);
         moveTaskToBack(true); // sai da frente para transmitir o resto do tablet
@@ -187,7 +187,7 @@ public class MainActivity extends Activity {
             askUsbPermission(um, dev, this::startReceiver);
             return;
         }
-        boolean sharp = getPreferences(MODE_PRIVATE).getBoolean("sharp", false);
+        boolean sharp = getPreferences(MODE_PRIVATE).getBoolean("sharp", true);
         sendBtn = null;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
@@ -254,7 +254,7 @@ public class MainActivity extends Activity {
             status.setText("Ligando o monitor USB…");
             new Thread(() -> {
                 try {
-                    usb = new UsbMonitor(um, dev, sharp);
+                    usb = new UsbMonitor(um, dev, 0, 0, sharp); // ponytail: formato da origem ainda desconhecido; usa o do monitor
                     usb.onLost = () -> runOnUiThread(() -> status.setText("Monitor USB desconectado"));
                 } catch (Exception e) {
                     runOnUiThread(() -> status.setText("Monitor USB: " + e.getMessage()));

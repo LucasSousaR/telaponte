@@ -130,7 +130,8 @@ public class SendService extends Service {
             UsbManager um = getSystemService(UsbManager.class);
             UsbDevice d = UsbMonitor.find(um);
             if (d == null) throw new IOException("monitor USB não encontrado");
-            UsbMonitor u = usb = new UsbMonitor(um, d, sharp);
+            DisplayMetrics dm = realMetrics();
+            UsbMonitor u = usb = new UsbMonitor(um, d, dm.widthPixels, dm.heightPixels, sharp); // modo no formato desta tela
             u.onLost = () -> running = false;
             ir = ImageReader.newInstance(u.w, u.h, PixelFormat.RGBA_8888, 2);
             ir.setOnImageAvailableListener(r -> {

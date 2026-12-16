@@ -61,7 +61,7 @@
             <Switch android:id="@+id/sharp" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:layout_marginTop="12dp" android:background="@drawable/field" android:padding="14dp"
                 android:textColor="@color/text" android:textSize="14sp"
-                android:text="Monitor USB nítido (resolução nativa, menos fluido)" />
+                android:text="Monitor USB: resolução máxima (menos fluido)" />
         </LinearLayout>
 
         <TextView style="@style/Body" android:layout_width="match_parent" android:layout_height="wrap_content"
