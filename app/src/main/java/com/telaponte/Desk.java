@@ -507,7 +507,11 @@ final class Desk {
 
         void features() { // configurações do launcher (com os recursos: espelhar, transmitir, modo desk)
             hideMenu();
-            open(new Intent(app, SettingsActivity.class));
+            SettingsActivity open = SettingsActivity.instance;
+            if (open != null && open.getDisplay().getDisplayId() != id) { // aberta na outra tela: fecha lá e abre aqui
+                open.finish();
+                main().postDelayed(() -> open(new Intent(app, SettingsActivity.class)), 400);
+            } else open(new Intent(app, SettingsActivity.class));
         }
 
         void open(Intent i) {

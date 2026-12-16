@@ -34,6 +34,7 @@ import java.util.function.IntConsumer;
  * Cada mudança salva nas preferências "desk" e refaz a barra e a gaveta na hora (Desk.restyle).
  */
 public class SettingsActivity extends Activity {
+    static SettingsActivity instance; // a engrenagem da barra fecha esta se estiver aberta na outra tela
     private static final int WINDOW = 0xF0202124, CARD = 0xFF2B2C2F, CARD_HOVER = 0xFF34353A, LINE = 0x1AFFFFFF,
             CHIP = 0xFF2E2F33, CHIP_ON = 0xFF5B5E66, TEXT = 0xFFF2F4F8, DIM = 0xFFA6ABB5, ACCENT = 0xFF8AB4FF, SEL = 0x14FFFFFF;
 
@@ -98,9 +99,13 @@ public class SettingsActivity extends Activity {
         who.addView(names);
         nav.addView(who);
         navItem(R.drawable.ic_home, "Início", 0);
-        navItem(R.drawable.ic_palette, "Personalização", 1);
-        navItem(R.drawable.ic_monitor, "Modo Desktop", 2);
         navItem(R.drawable.ic_settings, "Sistema", 3);
+        navItem(R.drawable.ic_wifi, "Rede e internet", 5);
+        navItem(R.drawable.ic_bluetooth, "Bluetooth e dispositivos", 6);
+        navItem(R.drawable.ic_palette, "Personalização", 1);
+        navItem(R.drawable.ic_drawer, "Aplicativos", 7);
+        navItem(R.drawable.ic_monitor, "Modo Desktop", 2);
+        navItem(R.drawable.ic_shield, "Privacidade e segurança", 8);
         navItem(R.drawable.ic_info, "Sobre", 4);
         body.addView(nav, new LinearLayout.LayoutParams(px(250), ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -122,12 +127,24 @@ public class SettingsActivity extends Activity {
         getWindow().getInsetsController().hide(android.view.WindowInsets.Type.systemBars()); // sem a linha dos gestos
         getWindow().getInsetsController().setSystemBarsBehavior(
                 android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-        show(getIntent().getIntExtra("page", 0));
+        instance = this;
+        show(page(getIntent()));
+    }
+
+    @Override protected void onDestroy() {
+        super.onDestroy();
+        if (instance == this) instance = null;
+    }
+
+    /** Página pedida: plugar o monitor (aviso de USB do Android) abre em Modo Desktop. */
+    private static int page(Intent i) {
+        if (android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(i.getAction())) return 2;
+        return i.getIntExtra("page", 0);
     }
 
     @Override protected void onNewIntent(Intent i) { // já aberta (singleTask): só troca de página
         super.onNewIntent(i);
-        if (i.hasExtra("page")) show(i.getIntExtra("page", 0));
+        if (i.hasExtra("page") || i.getAction() != null) show(page(i));
     }
 
     @Override protected void onResume() {
@@ -171,7 +188,7 @@ public class SettingsActivity extends Activity {
         r.setTag(target);
         r.setOnClickListener(v -> show(target));
         hover(r, 0);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(44));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(40));
         lp.bottomMargin = px(2);
         nav.addView(r, lp);
     }
@@ -196,6 +213,10 @@ public class SettingsActivity extends Activity {
             case 2: desktop(); break;
             case 3: system(); break;
             case 4: about(); break;
+            case 5: network(); break;
+            case 6: devices(); break;
+            case 7: apps(); break;
+            case 8: privacy(); break;
             case 10: colors(); break;
             case 11: taskbar(); break;
             case 12: drawer(); break;
@@ -417,17 +438,139 @@ public class SettingsActivity extends Activity {
     private void toast(String s) { android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_LONG).show(); }
 
     private void system() {
-        title(null, "Sistema", "Launcher padrão, permissões e configurações do Android");
+        title(null, "Sistema", "Tela, som, bateria, armazenamento e o launcher");
+        section("TELA");
+        int bri = android.provider.Settings.System.getInt(getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS, 128);
+        slider("Brilho", Math.round(bri * 100 / 255f), 1, 100, "%", v ->
+                shizuku("settings put system screen_brightness_mode 0; settings put system screen_brightness " + Math.round(v * 2.55f)));
+        section("SOM");
+        android.media.AudioManager am = getSystemService(android.media.AudioManager.class);
+        volume(am, "Mídia", android.media.AudioManager.STREAM_MUSIC);
+        volume(am, "Toque e notificações", android.media.AudioManager.STREAM_RING);
+        volume(am, "Alarmes", android.media.AudioManager.STREAM_ALARM);
+        section("Mais configurações");
+        Intent bat = registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        int lvl = bat == null ? -1 : bat.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, 0) * 100 / Math.max(1, bat.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100));
+        android.os.StatFs fs = new android.os.StatFs(android.os.Environment.getDataDirectory().getPath());
+        card(R.drawable.ic_monitor, "Tela", "Brilho automático, tempo da tela, tamanho da fonte", v -> android(Settings.ACTION_DISPLAY_SETTINGS));
+        card(R.drawable.ic_volume, "Som e vibração", "Toques, modo silencioso, não perturbe", v -> android(Settings.ACTION_SOUND_SETTINGS));
+        card(R.drawable.ic_status, "Bateria", (lvl >= 0 ? lvl + "%" : "") + "  ·  uso e economia de bateria", v -> android(Intent.ACTION_POWER_USAGE_SUMMARY));
+        card(R.drawable.ic_drawer, "Armazenamento", String.format(java.util.Locale.ROOT, "%.1f GB livres de %.1f GB",
+                fs.getAvailableBytes() / 1e9, fs.getTotalBytes() / 1e9).replace('.', ','), v -> android(Settings.ACTION_INTERNAL_STORAGE_SETTINGS));
+        card(R.drawable.ic_notif, "Notificações", "Quais apps podem notificar", v -> android("android.settings.NOTIFICATION_SETTINGS"));
+        card(R.drawable.ic_info, "Data e hora", "Fuso horário e formato", v -> android(Settings.ACTION_DATE_SETTINGS));
+        card(R.drawable.ic_palette, "Idioma e teclado", "Idiomas, teclado na tela e físico", v -> android(Settings.ACTION_LOCALE_SETTINGS));
+        card(R.drawable.ic_settings, "Todas as configurações do Android", "Abre o app Configurações do sistema", v -> android(Settings.ACTION_SETTINGS));
+        section("Launcher");
         card(R.drawable.ic_home, "Usar como launcher padrão", "O Android pergunta qual launcher usar: escolha TelaPonte", v -> {
             android.app.role.RoleManager rm = getSystemService(android.app.role.RoleManager.class);
             if (rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME) && !rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME))
                 startActivityForResult(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME), 9);
-            else startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
+            else android(Settings.ACTION_HOME_SETTINGS);
         });
         card(R.drawable.ic_taskbar, "Barra por cima da linha de gestos", (DeskAccess.instance != null ? "Ligada" : "Desligada")
-                        + "  ·  ligue \"Barra do TelaPonte\" em Acessibilidade",
-                v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        card(R.drawable.ic_settings, "Configurações do Android", "Abre as configurações do sistema", v -> startActivity(new Intent(Settings.ACTION_SETTINGS)));
+                        + "  ·  ligue \"Barra do TelaPonte\" em Acessibilidade", v -> android(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+    }
+
+    private void network() {
+        title(null, "Rede e internet", "Wi-Fi, modo avião, ponto de acesso e VPN");
+        android.net.wifi.WifiManager wm = getSystemService(android.net.wifi.WifiManager.class);
+        toggle(R.drawable.ic_wifi, "Wi-Fi", wm::isWifiEnabled, on -> "svc wifi " + (on ? "enable" : "disable"));
+        toggle(R.drawable.ic_status, "Modo avião", () -> Settings.Global.getInt(getContentResolver(), Settings.Global.AIRPLANE_MODE_ON, 0) == 1,
+                on -> "cmd connectivity airplane-mode " + (on ? "enable" : "disable"));
+        section("Mais configurações");
+        card(R.drawable.ic_wifi, "Redes Wi-Fi", "Escolher rede, senhas salvas", v -> android(Settings.ACTION_WIFI_SETTINGS));
+        card(R.drawable.ic_wifi, "Internet", "Painel rápido de conexão", v -> android(Settings.Panel.ACTION_INTERNET_CONNECTIVITY));
+        card(R.drawable.ic_taskbar, "Ponto de acesso e compartilhamento", "Hotspot e ancoragem", v -> android(Settings.ACTION_WIRELESS_SETTINGS));
+        card(R.drawable.ic_shield, "VPN", "Conexões VPN", v -> android(Settings.ACTION_VPN_SETTINGS));
+        card(R.drawable.ic_drawer, "Uso de dados", "Quanto cada app usou", v -> android(Settings.ACTION_DATA_USAGE_SETTINGS));
+    }
+
+    private void devices() {
+        title(null, "Bluetooth e dispositivos", "Bluetooth, mouse, teclado e outros aparelhos");
+        android.bluetooth.BluetoothAdapter bt = getSystemService(android.bluetooth.BluetoothManager.class).getAdapter();
+        if (bt != null) toggle(R.drawable.ic_bluetooth, "Bluetooth", bt::isEnabled, on -> "svc bluetooth " + (on ? "enable" : "disable"));
+        section("CONECTADOS AGORA");
+        android.hardware.input.InputManager im = getSystemService(android.hardware.input.InputManager.class);
+        int n = 0;
+        for (int id : im.getInputDeviceIds()) {
+            android.view.InputDevice d = im.getInputDevice(id);
+            if (d == null || !d.isExternal()) continue;
+            boolean mouse = d.supportsSource(android.view.InputDevice.SOURCE_MOUSE);
+            boolean kb = d.getKeyboardType() == android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC;
+            card(mouse ? R.drawable.ic_mouse : R.drawable.ic_keyboard, d.getName(),
+                    mouse && kb ? "Mouse e teclado" : mouse ? "Mouse" : kb ? "Teclado" : "Controle ou outro aparelho", null);
+            n++;
+        }
+        if (n == 0) note("Nenhum mouse ou teclado conectado.");
+        section("PONTEIRO DO MOUSE");
+        int speed = Settings.System.getInt(getContentResolver(), "pointer_speed", 0);
+        slider("Velocidade", speed, -7, 7, "", v -> shizuku("settings put system pointer_speed " + v));
+        section("Mais configurações");
+        card(R.drawable.ic_bluetooth, "Parear novo aparelho", "Lista de aparelhos Bluetooth", v -> android(Settings.ACTION_BLUETOOTH_SETTINGS));
+        card(R.drawable.ic_keyboard, "Teclado físico", "Layout e atalhos do teclado", v -> android(Settings.ACTION_HARD_KEYBOARD_SETTINGS));
+        card(R.drawable.ic_taskbar, "Aparelhos conectados", "USB, transmissão, impressão", v -> android("android.settings.CONNECTED_DEVICE_SETTINGS"));
+    }
+
+    private void apps() {
+        title(null, "Aplicativos", "Apps instalados, apps padrão e permissões");
+        card(R.drawable.ic_drawer, "Apps instalados", "Desinstalar, forçar parada, limpar dados", v -> android(Settings.ACTION_APPLICATION_SETTINGS));
+        card(R.drawable.ic_home, "Apps padrão", "Navegador, launcher, SMS, telefone", v -> android(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
+        card(R.drawable.ic_notif, "Notificações dos apps", "Quais apps podem notificar", v -> android("android.settings.ALL_APPS_NOTIFICATION_SETTINGS"));
+        card(R.drawable.ic_shield, "Acesso especial", "Sobrepor outros apps, otimização de bateria", v -> android("android.settings.SPECIAL_ACCESS_SETTINGS"));
+    }
+
+    private void privacy() {
+        title(null, "Privacidade e segurança", "Bloqueio de tela, permissões e localização");
+        card(R.drawable.ic_shield, "Segurança", "Bloqueio de tela, biometria", v -> android(Settings.ACTION_SECURITY_SETTINGS));
+        card(R.drawable.ic_info, "Privacidade", "Gerenciador de permissões", v -> android(Settings.ACTION_PRIVACY_SETTINGS));
+        card(R.drawable.ic_monitor, "Localização", "GPS e apps com acesso", v -> android(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+        card(R.drawable.ic_taskbar, "Acessibilidade", "Leitor de tela, ampliação, serviços", v -> android(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+    }
+
+    /** Abre uma tela das configurações do Android na mesma tela (tablet ou monitor) desta janela. */
+    private void android(String action) {
+        android.app.ActivityOptions o = android.app.ActivityOptions.makeBasic().setLaunchDisplayId(getDisplay().getDisplayId());
+        try {
+            startActivity(new Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), o.toBundle());
+        } catch (Exception e) { // esta ROM não tem essa tela: abre a principal
+            startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), o.toBundle());
+        }
+    }
+
+    /** Comando de shell pelo Shizuku, fora da thread da tela. */
+    private void shizuku(String cmd) {
+        if (!Shell.ok()) { toast("Precisa do Shizuku ativo"); return; }
+        new Thread(() -> Shell.sh(cmd)).start();
+    }
+
+    private void volume(android.media.AudioManager am, String label, int stream) {
+        int max = am.getStreamMaxVolume(stream);
+        slider(label, Math.round(am.getStreamVolume(stream) * 100f / max), 0, 100, "%",
+                v -> am.setStreamVolume(stream, Math.round(v * max / 100f), android.media.AudioManager.FLAG_SHOW_UI));
+    }
+
+    /** Linha com chave liga/desliga; o estado é relido 1,5 s depois do comando (o sistema demora a aplicar). */
+    private void toggle(int ic, String label, java.util.function.BooleanSupplier state, java.util.function.Function<Boolean, String> cmd) {
+        LinearLayout c = new LinearLayout(this);
+        c.setGravity(Gravity.CENTER_VERTICAL);
+        c.setPadding(px(18), px(8), px(14), px(8));
+        c.setBackground(round(CARD, 6, LINE));
+        ImageView i = new ImageView(this);
+        i.setImageResource(ic);
+        c.addView(i, new LinearLayout.LayoutParams(px(22), px(22)));
+        TextView t = text(label, 15, TEXT);
+        t.setPadding(px(18), 0, 0, 0);
+        c.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        android.widget.Switch sw = new android.widget.Switch(this);
+        Runnable read = () -> { try { sw.setChecked(state.getAsBoolean()); } catch (Exception e) { sw.setEnabled(false); } };
+        read.run();
+        sw.setOnClickListener(v -> {
+            shizuku(cmd.apply(sw.isChecked()));
+            sw.postDelayed(read, 1500);
+        });
+        c.addView(sw);
+        content.addView(c, cardLp());
     }
 
     private void about() {
@@ -594,23 +737,27 @@ public class SettingsActivity extends Activity {
     }
 
     /** Controle deslizante em %; aplica ao soltar. */
-    private void slider(int value, int min, int max, IntConsumer done) {
+    private void slider(int value, int min, int max, IntConsumer done) { slider(null, value, min, max, "%", done); }
+
+    /** Controle deslizante com rótulo opcional à esquerda; aplica ao soltar. */
+    private void slider(String name, int value, int min, int max, String unit, IntConsumer done) {
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(px(4), 0, 0, 0);
+        r.setPadding(px(name != null ? 18 : 4), 0, 0, 0);
         r.setBackground(round(CARD, 6, LINE));
+        if (name != null) r.addView(text(name, 15, TEXT), new LinearLayout.LayoutParams(px(190), ViewGroup.LayoutParams.WRAP_CONTENT));
         SeekBar s = new SeekBar(this);
         s.setMax(max - min);
         s.setProgress(value - min);
-        TextView label = text(value + "%", 14, TEXT);
+        TextView label = text(value + unit, 14, TEXT);
         s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar b, int v, boolean user) { label.setText((v + min) + "%"); }
+            @Override public void onProgressChanged(SeekBar b, int v, boolean user) { label.setText((v + min) + unit); }
             @Override public void onStartTrackingTouch(SeekBar b) {}
             @Override public void onStopTrackingTouch(SeekBar b) { done.accept(b.getProgress() + min); }
         });
         r.addView(s, new LinearLayout.LayoutParams(0, px(52), 1));
         r.addView(label, new LinearLayout.LayoutParams(px(60), ViewGroup.LayoutParams.WRAP_CONTENT));
-        content.addView(r);
+        content.addView(r, cardLp());
     }
 
     /** Prévia grande que segue todas as opções (inclusive o modelo). */
