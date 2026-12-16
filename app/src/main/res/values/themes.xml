@@ -27,6 +27,13 @@
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
 
+    <!-- configurações: janela de vidro sobre o papel de parede, como as do DroidX -->
+    <style name="Glass" parent="@style/Home">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:windowTranslucentStatus">false</item>
+    </style>
+
     <style name="Title"><item name="android:textColor">@color/text</item><item name="android:textSize">18sp</item><item name="android:textStyle">bold</item></style>
     <style name="Body"><item name="android:textColor">@color/muted</item><item name="android:textSize">14sp</item><item name="android:lineSpacingExtra">2dp</item></style>
     <style name="Btn">

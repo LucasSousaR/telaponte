@@ -38,7 +38,7 @@
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/desk_access" />
         </service>
         <activity android:name=".SettingsActivity" android:exported="false" android:label="Configurações do TelaPonte"
-            android:theme="@style/App" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
+            android:theme="@style/Glass" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
         <!-- launcher do tablet (pode ser o padrão do sistema) -->
         <activity android:name=".HomeActivity" android:exported="true" android:label="TelaPonte"
             android:launchMode="singleTask" android:stateNotNeeded="true" android:excludeFromRecents="true"

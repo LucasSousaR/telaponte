@@ -337,7 +337,9 @@ final class Desk {
             b.setPadding(px(12), 0, px(12), 0);
             b.setBackgroundColor(st.bar());
 
-            LinearLayout left = row(Gravity.START); // navegação
+            LinearLayout left = row(Gravity.START); // navegação (Windows 10: Iniciar no canto, antes dela)
+            boolean win = st.template != Style.DEX;
+            if (st.template == Style.WIN10) left.addView(button(R.drawable.ic_start, 22, v -> toggleMenu()));
             if (!monitor) left.addView(button(R.drawable.ic_nav_recents, 20, v -> navKey("KEYCODE_APP_SWITCH")));
             if (!monitor) left.addView(button(R.drawable.ic_nav_home, 20, v -> goHome()));
             left.addView(button(R.drawable.ic_nav_back, 24, v -> navKey("KEYCODE_BACK")));
@@ -345,7 +347,7 @@ final class Desk {
             b.addView(left, new LinearLayout.LayoutParams(l ? ViewGroup.LayoutParams.WRAP_CONTENT : 0, ViewGroup.LayoutParams.MATCH_PARENT, l ? 0 : 1));
 
             LinearLayout mid = row(l ? Gravity.START : Gravity.CENTER); // gaveta, apps fixados e abertos, configurações
-            mid.addView(button(R.drawable.ic_apps, 20, v -> toggleMenu()));
+            if (st.template != Style.WIN10) mid.addView(button(win ? R.drawable.ic_start : R.drawable.ic_apps, win ? 22 : 20, v -> toggleMenu()));
             tasks = row(Gravity.CENTER);
             mid.addView(tasks);
             View sep = new View(ui);

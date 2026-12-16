@@ -10,7 +10,7 @@ final class Style {
     static final int[] RGB = {0x0E1117, 0x0F2350, 0x000000, 0x2A2C31, 0x2A1652, 0x0E3B27, 0x4C1515, 0x4C1638};
     static final String[] SIZES = {"Pequeno", "Médio", "Grande"};
 
-    int template, color, size = 1, opacity = 85;
+    int template, color, size = 1, opacity = 75;
     boolean names = true, left, lockStatus = true;
 
     static Style load(SharedPreferences p) {
@@ -18,7 +18,7 @@ final class Style {
         s.template = p.getInt("template", DEX);
         s.color = p.getInt("color", 0);
         s.size = p.getInt("iconSize", 1);
-        s.opacity = p.getInt("opacity", 85);
+        s.opacity = p.getInt("opacity", 75);
         s.names = p.getBoolean("names", true);
         s.left = p.getBoolean("left", false);
         s.lockStatus = p.getBoolean("lockStatus", true);
@@ -29,7 +29,7 @@ final class Style {
     int bar() { return argb(opacity, RGB[color]); }
 
     /** Fundo da gaveta: a cor um pouco mais clara (efeito de vidro), quase opaca. */
-    int panel() { return argb(Math.max(opacity, 92), mix(RGB[color], 0x5A5E68, 0.45f)); }
+    int panel() { return argb(Math.max(opacity, 88), mix(RGB[color], 0x5A5E68, color == 0 ? 0.75f : 0.4f)); }
 
     float barIcon() { return new float[]{24, 30, 36}[size]; }
 
