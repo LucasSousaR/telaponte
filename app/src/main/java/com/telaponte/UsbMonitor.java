@@ -35,10 +35,10 @@ class UsbMonitor {
     static final int FAST_MAX_WIDTH = 1280; // ajuste: modo "rápido" usa no máximo esta largura
 
     static final String TAG = "TelaPonteUSB";
-    // ajuste: tamanho de cada envio síncrono. 128 KB falhou (retorno -1) no Galaxy A54; 16 KB é o limite clássico do usbfs.
-    static final int CHUNK = 16384;
-    // ajuste: envios na fila ao mesmo tempo (o driver Linux usa 8 x 128 KB). Síncrono dava ~15 MB/s.
-    static final int INFLIGHT = 16;
+    // ajuste: tamanho de cada envio e quantos ficam na fila. Medido no E19: 16 x 16 KB ≈ 24 MB/s.
+    // Android 9+ aceita envios > 16 KB; o driver Linux usa 8 x 128 KB.
+    static final int CHUNK = Build.VERSION.SDK_INT >= 28 ? 65536 : 16384;
+    static final int INFLIGHT = Build.VERSION.SDK_INT >= 28 ? 8 : 16;
 
     static UsbDevice find(UsbManager um) {
         for (UsbDevice d : um.getDeviceList().values()) Log.i(TAG, "dispositivo USB: " + describe(d));
