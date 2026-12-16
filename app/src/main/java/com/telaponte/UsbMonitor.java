@@ -6,6 +6,7 @@ import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbEndpoint;
 import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
+import android.hardware.usb.UsbRequest;
 import android.media.Image;
 import android.os.Build;
 import android.util.Log;
@@ -36,6 +37,8 @@ class UsbMonitor {
     static final String TAG = "TelaPonteUSB";
     // ajuste: tamanho de cada envio síncrono. 128 KB falhou (retorno -1) no Galaxy A54; 16 KB é o limite clássico do usbfs.
     static final int CHUNK = 16384;
+    // ajuste: envios na fila ao mesmo tempo (o driver Linux usa 8 x 128 KB). Síncrono dava ~15 MB/s.
+    static final int INFLIGHT = 16;
 
     static UsbDevice find(UsbManager um) {
         for (UsbDevice d : um.getDeviceList().values()) Log.i(TAG, "dispositivo USB: " + describe(d));
@@ -49,7 +52,10 @@ class UsbMonitor {
     private final UsbDeviceConnection conn;
     private final UsbInterface ctl, vid;   // controle (interface 0, HID) e vídeo (onde está o bulk OUT)
     private final UsbEndpoint out;
-    private final byte[] shown, packet;
+    private final byte[] shown, packet, cur; // cur: quadro UYVY atual montado pelo produtor RGBA
+    private byte[] lastRgba;
+    private final UsbRequest[] reqs = new UsbRequest[INFLIGHT];
+    private final ByteBuffer[] bufs = new ByteBuffer[INFLIGHT];
     private byte[] fill, latest, work;     // produtor escreve em fill; troca com latest; consumidor pega em work
     private boolean hasNew;
     private volatile boolean full = true;
@@ -117,6 +123,12 @@ class UsbMonitor {
         latest = new byte[n];
         work = new byte[n];
         packet = new byte[n + 16];
+        cur = new byte[n];
+        for (int i = 0; i < INFLIGHT; i++) {
+            reqs[i] = new UsbRequest();
+            if (!reqs[i].initialize(conn, out)) throw new IOException("UsbRequest falhou");
+            bufs[i] = ByteBuffer.allocateDirect(CHUNK);
+        }
         new Thread(this::loop, "usb-monitor").start();
     }
 
@@ -248,14 +260,32 @@ class UsbMonitor {
     }
 
     /** Captura da própria tela (ImageReader RGBA_8888), para o aparelho ligado direto no monitor. */
+    // Converte só o que mudou desde a captura anterior (a conversão da tela inteira custava ~40 ms/quadro no E19).
     void submitRgba(Image img) {
         Image.Plane pl = img.getPlanes()[0];
         byte[] b = bytes(pl.getBuffer(), 0);
         int rs = pl.getRowStride(), ps = pl.getPixelStride();
-        int cw = Math.min(w, img.getWidth()) & ~1, ch = Math.min(h, img.getHeight());
-        for (int y = 0; y < ch; y++)
-            for (int x = 0, i = y * rs, o = y * w * 2; x < cw; x += 2, i += 2 * ps, o += 4)
-                pair(fill, o, b[i] & 255, b[i + 1] & 255, b[i + 2] & 255, b[i + ps] & 255, b[i + ps + 1] & 255, b[i + ps + 2] & 255);
+        int cw = Math.min(w, img.getWidth()) & ~1, ch = Math.min(h, img.getHeight()), rowBytes = cw * ps;
+        if (lastRgba == null || lastRgba.length < ch * rs) lastRgba = new byte[ch * rs]; // zeros: alfa 0 ≠ captura → tudo muda
+        int top = -1, bot = -1, left = rowBytes, right = -1;
+        for (int y = 0; y < ch; y++) {
+            int o = y * rs, l = 0, rr = rowBytes - 1;
+            while (l < rowBytes && b[o + l] == lastRgba[o + l]) l++;
+            if (l == rowBytes) continue;
+            while (b[o + rr] == lastRgba[o + rr]) rr--;
+            if (top < 0) top = y;
+            bot = y;
+            if (l < left) left = l;
+            if (rr > right) right = rr;
+        }
+        if (top < 0) return; // nada mudou
+        int x0 = (left / ps) & ~1, x1 = Math.min(cw, ((right / ps) | 1) + 1);
+        for (int y = top; y <= bot; y++) {
+            for (int x = x0, i = y * rs + x0 * ps, o = (y * w + x0) * 2; x < x1; x += 2, i += 2 * ps, o += 4)
+                pair(cur, o, b[i] & 255, b[i + 1] & 255, b[i + 2] & 255, b[i + ps] & 255, b[i + ps + 1] & 255, b[i + ps + 2] & 255);
+            System.arraycopy(b, y * rs + x0 * ps, lastRgba, y * rs + x0 * ps, (x1 - x0) * ps);
+        }
+        System.arraycopy(cur, 0, fill, 0, cur.length);
         publish();
     }
 
@@ -308,6 +338,7 @@ class UsbMonitor {
             if (r != null && !closed) r.run();
         } finally {
             try { write(0x07, 0, 0, 0, 0, 0, 0); } catch (Exception ignored) {} // desliga
+            for (UsbRequest q : reqs) if (q != null) q.close();
             conn.releaseInterface(vid);
             if (vid.getId() != ctl.getId()) conn.releaseInterface(ctl);
             conn.close();
@@ -347,19 +378,28 @@ class UsbMonitor {
         k[p++] = (byte) 0xFF; k[p++] = (byte) 0xC0;
         for (int i = 0; i < 6; i++) k[p++] = 0;
 
-        int chunk = CHUNK;
         long t0 = System.nanoTime();
+        // fila de envios assíncronos; num mesmo endpoint terminam em ordem, então reaproveita em anel
+        int inFlight = 0, next = 0;
         for (int off = 0; off < p; ) {
-            int n = conn.bulkTransfer(out, k, off, Math.min(chunk, p - off), 2000);
-            if (n <= 0) throw new IOException("bulk falhou (retorno " + n + ") em " + off + "/" + p);
-            off += n;
+            if (inFlight == INFLIGHT) { waitOne(off, p); inFlight--; }
+            int len = Math.min(CHUNK, p - off);
+            ByteBuffer bb = bufs[next];
+            bb.clear();
+            bb.put(k, off, len);
+            bb.flip();
+            if (!reqs[next].queue(bb)) throw new IOException("fila USB falhou em " + off + "/" + p);
+            next = (next + 1) % INFLIGHT;
+            inFlight++;
+            off += len;
         }
+        while (inFlight-- > 0) waitOne(p, p);
         statUsbMs += (System.nanoTime() - t0) / 1e6f;
         statFrames++;
         statBytes += p;
         if (sent++ < 3 || sent % 100 == 0) {
             long now = System.nanoTime(), ms = (now - statT0) / 1_000_000;
-            Log.i(TAG, "quadro " + sent + ": " + rw + "x" + rh + " em (" + sx0 + "," + sy0 + "), " + p + " bytes"
+            Log.i(TAG, "[" + w + "x" + h + "] quadro " + sent + ": " + rw + "x" + rh + " em (" + sx0 + "," + sy0 + "), " + p + " bytes"
                     + (statT0 > 0 ? String.format(" | últimos: %.1f MB/s, %.1f quadros/s, %.0f ms de USB por quadro",
                     statBytes / 1e3 / Math.max(1, ms), statFrames * 1000f / Math.max(1, ms), statUsbMs / Math.max(1f, statFrames)) : ""));
             statT0 = now; statBytes = 0; statFrames = 0; statUsbMs = 0;
@@ -384,6 +424,14 @@ class UsbMonitor {
         }
         if (top < 0) return null;
         return new int[]{left / 4 * 2, top, right / 4 * 2 + 2, bot + 1};
+    }
+
+    private void waitOne(int off, int p) throws IOException {
+        try {
+            if (conn.requestWait(2000) == null) throw new IOException("USB desconectado em " + off + "/" + p);
+        } catch (java.util.concurrent.TimeoutException e) {
+            throw new IOException("USB não respondeu em " + off + "/" + p);
+        }
     }
 
     /** Força redesenhar a tela inteira no próximo quadro. */
