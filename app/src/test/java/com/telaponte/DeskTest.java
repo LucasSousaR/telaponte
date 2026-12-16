@@ -14,6 +14,20 @@ public class DeskTest {
             + "RootTask id=7001 bounds=[0,0][1920,1080] displayId=15 userId=0\n"
             + "  taskId=7001: com.android.chrome/com.google.android.apps.chrome.Main bounds=[0,0][1920,1080]\n";
 
+    @Test public void lêMouseBruto() {
+        String list = "add device 3: /dev/input/event6\n  name:     \"BT5.2 Mouse Keyboard\"\n"
+                + "add device 4: /dev/input/event5\n  name:     \"BT5.2 Mouse\"\n    REL (0002): REL_X   REL_Y\n";
+        assertEquals(java.util.Collections.singleton("/dev/input/event5"), RawMouse.mouseNodes(list));
+        RawMouse.State s = new RawMouse.State();
+        s.line("/dev/input/event5: EV_REL       REL_X                fffffffd");
+        s.line("/dev/input/event5: EV_REL       REL_Y                00000004");
+        s.line("/dev/input/event5: EV_KEY       BTN_LEFT             DOWN".replace("DOWN", "00000001"));
+        org.junit.Assert.assertTrue(s.line("/dev/input/event5: EV_SYN       SYN_REPORT           00000000"));
+        assertEquals(-3, s.dx);
+        assertEquals(4, s.dy);
+        assertEquals(1, s.pressed); // MotionEvent.BUTTON_PRIMARY
+    }
+
     @Test public void bordaDeVoltaAoTablet() {
         // monitor à direita: o tablet fica à esquerda, voltar = passar de x 0
         assertEquals(3f, Desk.overEdge(Desk.RIGHT, 2, 500, -5, 0, 1920, 1080), 0);

@@ -119,13 +119,27 @@ final class Shell {
         }
     }
 
+    /** Processo como shell; a saída chega pelo getInputStream(). */
+    static Process process(String cmd) throws Exception {
+        // ponytail: newProcess é privado na API 13 do Shizuku; se sumir, trocar por chamadas diretas aos serviços
+        Method np = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
+        np.setAccessible(true);
+        return (Process) np.invoke(null, new String[]{"sh", "-c", cmd + " 2>&1"}, null, null);
+    }
+
+    /** Shizuku rodando e com permissão para este app. */
+    static boolean ok() {
+        try {
+            return Shizuku.pingBinder() && Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** Roda um comando como shell (am, appops, settings...). Bloqueia: fora da thread principal. */
     static String sh(String cmd) {
         try {
-            // ponytail: newProcess é privado na API 13 do Shizuku; se sumir, trocar por chamadas diretas aos serviços
-            Method np = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
-            np.setAccessible(true);
-            Process p = (Process) np.invoke(null, new String[]{"sh", "-c", cmd + " 2>&1"}, null, null);
+            Process p = process(cmd);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             try (InputStream in = p.getInputStream()) {
                 byte[] b = new byte[8192];

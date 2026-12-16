@@ -18,6 +18,15 @@
         <item name="android:navigationBarColor">@color/bg</item>
     </style>
 
+    <!-- launcher: papel de parede do sistema por trás -->
+    <style name="Home" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowShowWallpaper">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+
     <style name="Title"><item name="android:textColor">@color/text</item><item name="android:textSize">18sp</item><item name="android:textStyle">bold</item></style>
     <style name="Body"><item name="android:textColor">@color/muted</item><item name="android:textSize">14sp</item><item name="android:lineSpacingExtra">2dp</item></style>
     <style name="Btn">

@@ -32,6 +32,17 @@
         </activity>
         <service android:name=".SendService" android:exported="false"
             android:foregroundServiceType="mediaProjection|connectedDevice" />
+        <!-- launcher do tablet (pode ser o padrão do sistema) -->
+        <activity android:name=".HomeActivity" android:exported="true" android:label="TelaPonte"
+            android:launchMode="singleTask" android:stateNotNeeded="true" android:excludeFromRecents="true"
+            android:theme="@style/Home" android:resumeWhilePausing="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <!-- invisível: segura o mouse/teclado Bluetooth enquanto o ponteiro está no monitor -->
         <activity android:name=".BridgeActivity" android:exported="false" android:excludeFromRecents="true"
             android:taskAffinity=".bridge" android:launchMode="singleTask" android:noHistory="true"

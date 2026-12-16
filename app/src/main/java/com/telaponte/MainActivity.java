@@ -117,6 +117,14 @@ public class MainActivity extends Activity {
 
         findViewById(R.id.local).setOnClickListener(v -> startLocal());
         findViewById(R.id.desk).setOnClickListener(v -> startDesk());
+        findViewById(R.id.home).setOnClickListener(v -> {
+            // Android pergunta qual launcher usar; escolha "TelaPonte" e "Sempre"
+            android.app.role.RoleManager rm = getSystemService(android.app.role.RoleManager.class);
+            if (Build.VERSION.SDK_INT >= 29 && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME)
+                    && !rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME))
+                startActivityForResult(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME), 9);
+            else startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
+        });
     }
 
     /** Área de trabalho própria no monitor: precisa do Shizuku (permissão de shell, sem root). */

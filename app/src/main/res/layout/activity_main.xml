@@ -18,6 +18,10 @@
             android:paddingHorizontal="14dp" android:paddingVertical="8dp"
             android:textColor="@color/text" android:textSize="14sp" />
 
+        <Button android:id="@+id/home" style="@style/Btn" android:layout_marginTop="16dp"
+            android:background="@drawable/btn_primary"
+            android:text="Usar o TelaPonte como launcher do tablet" />
+
         <!-- Tablet -->
         <LinearLayout style="@style/Card">
             <TextView style="@style/Title" android:layout_width="wrap_content" android:layout_height="wrap_content"

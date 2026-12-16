@@ -66,30 +66,43 @@ final class Desk {
     private static float push;
     private static long backAt;
     private static Context app;
-    private static Screen mon;
+    private static Screen mon, tab; // monitor (só no modo desk) e tablet (sempre, é o launcher)
     private static final List<Screen> screens = new ArrayList<>();
     private static View cursor, edge;
     private static WindowManager.LayoutParams cursorLp;
     private static WindowManager wm0;
     private static Handler main() { return new Handler(Looper.getMainLooper()); }
 
-    /** Desliga a tela do desk e as janelas das duas telas. Qualquer thread. */
+    /** Desliga o monitor do desk (a barra do tablet continua: é o launcher). Qualquer thread. */
     static void stop() {
         Shell.release();
+        RawMouse.stop();
         main().post(() -> {
-            for (Screen s : screens) s.remove();
-            screens.clear();
+            if (BridgeActivity.current != null) BridgeActivity.current.finish();
+            if (mon != null) { mon.remove(); screens.remove(mon); }
             try { if (cursor != null) mon.wm.removeView(cursor); } catch (Exception ignored) {} // a tela já pode ter sumido
             try { if (edge != null) wm0.removeView(edge); } catch (Exception ignored) {}
             cursor = edge = null;
             mon = null;
             display = -1;
+            for (Screen x : screens) x.sideLabel();
         });
     }
 
-    /** Monta o desk no monitor (tela {@code id}) e no tablet. Thread principal. */
-    static void show(Context ctx, int id, int width, int height, int dpi) {
+    /** Barra de tarefas e menu do launcher no tablet (uma vez por processo). Thread principal. */
+    static void showTablet(Context ctx) {
         app = ctx.getApplicationContext();
+        if (tab != null) return;
+        Display d = app.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+        DisplayMetrics t = new DisplayMetrics();
+        d.getRealMetrics(t);
+        tab = new Screen(d, t.widthPixels, t.heightPixels, t.density, false);
+        screens.add(tab);
+    }
+
+    /** Monta o desk no monitor (tela {@code id}); o tablet vira a outra tela. Thread principal. */
+    static void show(Context ctx, int id, int width, int height, int dpi) {
+        showTablet(ctx);
         display = id;
         w = width;
         h = height;
@@ -97,11 +110,8 @@ final class Desk {
         cy = h / 2f;
         DisplayManager dm = app.getSystemService(DisplayManager.class);
         mon = new Screen(dm.getDisplay(id), w, h, dpi / 160f, true);
-        DisplayMetrics t = new DisplayMetrics();
-        Display tablet = dm.getDisplay(Display.DEFAULT_DISPLAY);
-        tablet.getRealMetrics(t);
         screens.add(mon);
-        screens.add(new Screen(tablet, t.widthPixels, t.heightPixels, t.density, false));
+        Display tablet = dm.getDisplay(Display.DEFAULT_DISPLAY);
 
         ImageView arrow = new ImageView(mon.ui); // por último: acima da barra e do menu
         arrow.setImageResource(R.drawable.cursor);
@@ -115,6 +125,8 @@ final class Desk {
         wm0 = app.createWindowContext(tablet, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
                 .getSystemService(WindowManager.class);
         addEdge();
+        RawMouse.start();
+        for (Screen x : screens) x.sideLabel();
     }
 
     static int side() { return prefs().getInt("side", RIGHT); }
@@ -124,7 +136,7 @@ final class Desk {
         try { if (edge != null) wm0.removeView(edge); } catch (Exception ignored) {}
         int s = side();
         boolean vertical = s == RIGHT || s == LEFT;
-        Context tc = screens.get(1).ui;
+        Context tc = tab.ui;
         edge = new View(tc);
         edge.setOnHoverListener((v, e) -> {
             int a = e.getAction();
@@ -375,7 +387,21 @@ final class Desk {
             hover(sideBtn);
             sideBtn.setOnClickListener(v -> cycleSide());
             sideLabel();
-            m.addView(sideBtn);
+            LinearLayout foot = new LinearLayout(ui);
+            foot.addView(sideBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView feats = new TextView(ui); // recursos: espelhar, transmitir, receber, modo desk
+            feats.setText("⚙  Recursos do TelaPonte");
+            feats.setTextColor(0xFFF2F4F8);
+            feats.setTextSize(12);
+            feats.setPadding(px(10), px(8), px(10), px(4));
+            hover(feats);
+            feats.setOnClickListener(v -> {
+                hideMenu();
+                app.startActivity(new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        android.app.ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle());
+            });
+            foot.addView(feats);
+            m.addView(foot);
 
             search.addTextChangedListener(new TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
@@ -400,6 +426,7 @@ final class Desk {
         }
 
         void sideLabel() {
+            sideBtn.setVisibility(display >= 0 ? View.VISIBLE : View.INVISIBLE); // só faz sentido com o monitor ligado
             sideBtn.setText("🖥  Monitor " + SIDES[side()] + " do tablet  ·  clique para mudar");
         }
 
@@ -468,6 +495,12 @@ final class Desk {
         int off = (cascade++ % 6) * s.px(32), x = s.sw / 8 + off, y = s.sh / 12 + off;
         String bounds = x + " " + y + " " + (x + s.sw * 3 / 5) + " " + (y + s.sh * 2 / 3);
         String pkg = cn.getPackageName();
+        if (!Shell.ok()) { // sem Shizuku: abre normal (tela cheia) na tela pedida
+            app.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(cn)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
+                    android.app.ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle());
+            return;
+        }
         new Thread(() -> {
             String away = taskOf(Shell.sh("am stack list"), pkg, id, false);
             if (away != null) Shell.sh("am display move-stack " + away + " " + id);
@@ -552,6 +585,22 @@ final class Desk {
         placeCursor();
         mouse(buttons != 0 ? MotionEvent.ACTION_MOVE : MotionEvent.ACTION_HOVER_MOVE, 0, 0, 0);
         return false;
+    }
+
+    static final float MOUSE_SPEED = 1.2f; // ajuste: velocidade do cursor no monitor
+
+    /** Um relatório do mouse bruto (RawMouse), com o mouse no monitor. Thread principal. */
+    static void raw(int dx, int dy, int wheel, int hwheel, int pressed, int released) {
+        if (!bridged) return;
+        if ((dx != 0 || dy != 0) && moveOrLeave(dx * MOUSE_SPEED, dy * MOUSE_SPEED)) {
+            if (BridgeActivity.current != null) BridgeActivity.current.finish(); // empurrou a borda: volta ao tablet
+            return;
+        }
+        for (int b = 1; b <= 4; b <<= 1) {
+            if ((pressed & b) != 0) press(b, true);
+            if ((released & b) != 0) press(b, false);
+        }
+        if (wheel != 0 || hwheel != 0) scroll(wheel, hwheel);
     }
 
     static void press(int button, boolean down) {
