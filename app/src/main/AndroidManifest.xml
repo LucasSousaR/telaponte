@@ -32,6 +32,11 @@
         </activity>
         <service android:name=".SendService" android:exported="false"
             android:foregroundServiceType="mediaProjection|connectedDevice" />
+        <service android:name=".DeskAccess" android:exported="false" android:label="Barra do TelaPonte"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/desk_access" />
+        </service>
         <!-- launcher do tablet (pode ser o padrão do sistema) -->
         <activity android:name=".HomeActivity" android:exported="true" android:label="TelaPonte"
             android:launchMode="singleTask" android:stateNotNeeded="true" android:excludeFromRecents="true"

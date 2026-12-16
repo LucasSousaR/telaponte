@@ -19,8 +19,8 @@ public class HomeActivity extends Activity {
         View v = new View(this);
         v.setOnLongClickListener(x -> { startActivity(new Intent(this, MainActivity.class)); return true; });
         setContentView(v);
-        if (android.os.Build.VERSION.SDK_INT >= 30) { // como no DroidX: sem barra de status (a bandeja fica na barra de tarefas)
-            getWindow().getInsetsController().hide(android.view.WindowInsets.Type.statusBars());
+        if (android.os.Build.VERSION.SDK_INT >= 30) { // como no DroidX: sem barras do sistema (a bandeja fica na barra de tarefas)
+            getWindow().getInsetsController().hide(android.view.WindowInsets.Type.systemBars()); // nem a linha dos gestos
             getWindow().getInsetsController().setSystemBarsBehavior(
                     android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         }

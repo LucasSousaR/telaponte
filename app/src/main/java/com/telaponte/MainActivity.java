@@ -117,6 +117,8 @@ public class MainActivity extends Activity {
 
         findViewById(R.id.local).setOnClickListener(v -> startLocal());
         findViewById(R.id.desk).setOnClickListener(v -> startDesk());
+        // o próprio usuário liga "Barra do TelaPonte" (se o Android bloquear: Info do app → ⋮ → permitir configurações restritas)
+        findViewById(R.id.access).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         findViewById(R.id.home).setOnClickListener(v -> {
             // Android pergunta qual launcher usar; escolha "TelaPonte" e "Sempre"
             android.app.role.RoleManager rm = getSystemService(android.app.role.RoleManager.class);

@@ -101,6 +101,15 @@ final class Desk {
         main().postDelayed(Desk::poll, 500);
     }
 
+    /** O serviço de acessibilidade ligou (ou desligou): refaz a barra do tablet com ele. */
+    static void rebuildTablet(Context ctx) {
+        if (tab == null) return; // ainda não é o launcher: HomeActivity monta depois
+        tab.remove();
+        screens.remove(tab);
+        tab = null;
+        showTablet(ctx);
+    }
+
     /** Monta o desk no monitor (tela {@code id}); o tablet vira a outra tela. Thread principal. */
     static void show(Context ctx, int id, int width, int height, int dpi) {
         showTablet(ctx);
@@ -188,8 +197,11 @@ final class Desk {
     }
 
     private static WindowManager.LayoutParams overlay(int width, int height, int gravity, boolean focusable) {
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(width, height,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        return overlay(width, height, gravity, focusable, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
+    }
+
+    private static WindowManager.LayoutParams overlay(int width, int height, int gravity, boolean focusable, int type) {
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(width, height, type,
                 (focusable ? 0 : WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
@@ -206,7 +218,8 @@ final class Desk {
         final boolean monitor;
         final Context ui;
         final WindowManager wm;
-        final int navInset, barH; // área de gestos do sistema (o fundo da barra passa por baixo dela)
+        final int type, barH;
+        final DeskAccess access; // no tablet, se o serviço estiver ligado: janelas acima da barra de gestos
         View bar, menu;
         LinearLayout tasks;
         TextView sideBtn, battery;
@@ -220,20 +233,22 @@ final class Desk {
             this.sh = sh;
             this.dp = dp;
             this.monitor = monitor;
-            Context dc = app.createWindowContext(d, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
+            access = monitor ? null : DeskAccess.instance;
+            type = access != null ? WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY : WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+            Context dc = access != null ? access : app.createWindowContext(d, type, null);
             ui = new android.view.ContextThemeWrapper(dc, R.style.App);
             wm = dc.getSystemService(WindowManager.class);
-            navInset = monitor || android.os.Build.VERSION.SDK_INT < 30 ? 0
-                    : wm.getCurrentWindowMetrics().getWindowInsets().getInsets(WindowInsets.Type.navigationBars()).bottom;
-            barH = px(44) + navInset;
+            barH = px(44);
 
             bar = taskbar();
-            wm.addView(bar, overlay(ViewGroup.LayoutParams.MATCH_PARENT, barH, Gravity.BOTTOM, false));
+            WindowManager.LayoutParams blp = overlay(ViewGroup.LayoutParams.MATCH_PARENT, barH, Gravity.BOTTOM, false, type);
+            blp.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS; // cobre a barra de gestos
+            wm.addView(bar, blp);
 
             menu = startMenu();
             menu.setVisibility(View.GONE);
             menuLp = overlay(Math.min(px(780), sw - px(32)), Math.min(px(560), sh - barH - px(24)),
-                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, false);
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, false, type);
             menuLp.y = barH + px(8);
             menuLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
             wm.addView(menu, menuLp);
@@ -286,7 +301,7 @@ final class Desk {
 
         View taskbar() {
             LinearLayout b = row(0);
-            b.setPadding(px(12), 0, px(12), navInset);
+            b.setPadding(px(12), 0, px(12), 0);
             b.setBackgroundColor(0xD90E1117);
 
             LinearLayout left = row(Gravity.START); // navegação
@@ -311,7 +326,10 @@ final class Desk {
             right.addView(button(R.drawable.ic_volume, 20, v -> app.getSystemService(android.media.AudioManager.class)
                     .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_SAME,
                             android.media.AudioManager.FLAG_SHOW_UI)));
-            right.addView(button(R.drawable.ic_notif, 20, v -> shell("cmd statusbar expand-notifications")));
+            right.addView(button(R.drawable.ic_notif, 20, v -> {
+                if (access != null) access.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS);
+                else shell("cmd statusbar expand-notifications");
+            }));
             right.addView(button(R.drawable.ic_wifi, 20, v -> open(new Intent(
                     android.os.Build.VERSION.SDK_INT >= 29 ? android.provider.Settings.Panel.ACTION_INTERNET_CONNECTIVITY
                             : android.provider.Settings.ACTION_WIFI_SETTINGS))));
@@ -380,7 +398,10 @@ final class Desk {
 
         void navKey(String key) {
             hideMenu();
-            if (Shell.ok()) shell("input -d " + id + " keyevent " + key);
+            if (access != null) access.performGlobalAction(key.equals("KEYCODE_BACK")
+                    ? android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
+                    : android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS);
+            else if (Shell.ok()) shell("input -d " + id + " keyevent " + key);
             else if (key.equals("KEYCODE_BACK")) android.widget.Toast.makeText(app, "Voltar precisa do Shizuku", android.widget.Toast.LENGTH_SHORT).show();
         }
 

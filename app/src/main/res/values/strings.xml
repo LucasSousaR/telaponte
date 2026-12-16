@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="touch_desc">Permite que os toques feitos no monitor/celular receptor controlem este tablet durante a transmissão do TelaPonte.</string>
+    <string name="access_desc">Mostra a barra de tarefas do TelaPonte por cima da barra de gestos e faz voltar, recentes e notificações.</string>
 </resources>
