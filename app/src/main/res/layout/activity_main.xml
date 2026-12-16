@@ -38,6 +38,10 @@
                 android:background="@drawable/btn_outline"
                 android:text="Mostrar no monitor USB (cabo)" />
 
+            <Button android:id="@+id/desk" style="@style/Btn" android:layout_marginTop="8dp"
+                android:background="@drawable/btn_outline"
+                android:text="Modo desk no monitor USB (Shizuku)" />
+
             <LinearLayout android:id="@+id/touchRow" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:layout_marginTop="16dp" android:gravity="center_vertical" android:orientation="horizontal"
                 android:background="@drawable/field" android:padding="14dp">

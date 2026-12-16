@@ -13,6 +13,8 @@ import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.content.pm.PackageManager;
+import rikka.shizuku.Shizuku;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -114,7 +116,32 @@ public class MainActivity extends Activity {
         findViewById(R.id.recv).setOnClickListener(v -> startReceiver());
 
         findViewById(R.id.local).setOnClickListener(v -> startLocal());
+        findViewById(R.id.desk).setOnClickListener(v -> startDesk());
     }
+
+    /** Área de trabalho própria no monitor: precisa do Shizuku (permissão de shell, sem root). */
+    private void startDesk() {
+        if (SendService.running) { toggleSend(); return; }
+        if (Build.VERSION.SDK_INT < 33) { toast("O modo desk precisa do Android 13 ou mais novo"); return; }
+        if (!Shizuku.pingBinder()) { toast("Abra o Shizuku e inicie o serviço (depuração sem fio)"); return; }
+        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+            Shizuku.addRequestPermissionResultListener(new Shizuku.OnRequestPermissionResultListener() {
+                @Override public void onRequestPermissionResult(int code, int result) {
+                    Shizuku.removeRequestPermissionResultListener(this);
+                    if (result == PackageManager.PERMISSION_GRANTED) startDesk();
+                }
+            });
+            Shizuku.requestPermission(7);
+            return;
+        }
+        UsbManager um = getSystemService(UsbManager.class);
+        UsbDevice dev = UsbMonitor.find(um);
+        if (dev != null && !um.hasPermission(dev)) { askUsbPermission(um, dev, this::startDesk); return; }
+        startForegroundService(new Intent(this, SendService.class).setAction("desk")
+                .putExtra("sharp", getPreferences(MODE_PRIVATE).getBoolean("sharp", true)));
+    }
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
 
     @Override protected void onResume() {
         super.onResume();

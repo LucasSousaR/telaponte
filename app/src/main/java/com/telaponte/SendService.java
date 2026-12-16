@@ -15,6 +15,11 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.media.MediaCodec;
 import android.os.HandlerThread;
+import android.os.Build;
+import android.os.SystemClock;
+import android.graphics.Bitmap;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
@@ -67,6 +72,13 @@ public class SendService extends Service {
                         PendingIntent.getService(this, 1, new Intent(this, SendService.class).setAction("stop"),
                                 PendingIntent.FLAG_IMMUTABLE)).build())
                 .build();
+        if ("desk".equals(intent.getAction())) { // modo desk: tela própria via Shizuku, sem MediaProjection
+            startForeground(1, n, Build.VERSION.SDK_INT >= 29 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE : 0);
+            running = true;
+            boolean sharp = intent.getBooleanExtra("sharp", false);
+            new Thread(() -> desk(sharp)).start();
+            return START_NOT_STICKY;
+        }
         // Android 14+: startForeground ANTES de getMediaProjection
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
 
@@ -158,6 +170,76 @@ public class SendService extends Service {
             mp.stop();
             stopSelf();
         }
+    }
+
+    /** Modo desk: área de trabalho própria no monitor USB (tela criada pelo Shell via Shizuku). */
+    private void desk(boolean sharp) {
+        HandlerThread ht = new HandlerThread("desk-frames");
+        ht.start();
+        UsbMonitor usb = null;
+        ImageReader ir = null;
+        try {
+            UsbManager um = getSystemService(UsbManager.class);
+            int w = 1920, h = 1080;
+            if (UsbMonitor.find(um) != null) {
+                usb = UsbMonitor.open(um, 1920, 1080, sharp);
+                usb.onLost = () -> running = false;
+                w = usb.w;
+                h = usb.h;
+            }
+            UsbMonitor u = usb;
+            File dbg = new File(getFilesDir(), "desk.png");
+            long[] lastDbg = {0};
+            ir = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
+            int iw = w, ih = h;
+            ir.setOnImageAvailableListener(r -> {
+                Image img = r.acquireLatestImage();
+                if (img == null) return;
+                if (u != null) u.submitRgba(img);
+                else if (SystemClock.uptimeMillis() - lastDbg[0] > 2000) { // sem monitor: quadro em PNG para depurar via adb
+                    lastDbg[0] = SystemClock.uptimeMillis();
+                    savePng(img, iw, ih, dbg);
+                }
+                img.close();
+            }, new Handler(ht.getLooper()));
+
+            int dpi = Math.round(160f * h / 1080); // mesmo tamanho de texto em 720p e 1080p
+            int id = Shell.create(ir.getSurface(), w, h, dpi);
+            Log.i(Desk.TAG, "desk na tela " + id + " (" + w + "x" + h + ", " + dpi + " dpi)" + (u == null ? " sem monitor USB" : ""));
+            Shell.sh("appops set " + getPackageName() + " SYSTEM_ALERT_WINDOW allow"); // barra, menu e cursor
+            int fw = w, fh = h;
+            main.post(() -> {
+                try {
+                    Desk.show(this, id, fw, fh, dpi);
+                    startActivity(new Intent(this, PadActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (Exception e) {
+                    Log.e(Desk.TAG, "montar desk", e);
+                    running = false;
+                }
+            });
+            while (running) Thread.sleep(200);
+        } catch (Exception e) {
+            Log.e(Desk.TAG, "desk parou", e);
+            main.post(() -> Toast.makeText(this, "Modo desk: " + e.getMessage(), Toast.LENGTH_LONG).show());
+        } finally {
+            Desk.stop();
+            if (ir != null) ir.close();
+            if (usb != null) usb.close();
+            ht.quitSafely();
+            running = false;
+            stopSelf();
+        }
+    }
+
+    private static void savePng(Image img, int w, int h, File f) {
+        Image.Plane p = img.getPlanes()[0];
+        Bitmap b = Bitmap.createBitmap(p.getRowStride() / p.getPixelStride(), h, Bitmap.Config.ARGB_8888);
+        b.copyPixelsFromBuffer(p.getBuffer());
+        File tmp = new File(f.getPath() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            Bitmap.createBitmap(b, 0, 0, w, h).compress(Bitmap.CompressFormat.PNG, 90, out);
+        } catch (IOException ignored) {}
+        tmp.renameTo(f); // o adb nunca lê um PNG pela metade
     }
 
     private void stream(MediaProjection mp, String host) {
