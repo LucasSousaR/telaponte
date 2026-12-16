@@ -35,12 +35,13 @@ final class Shell {
     private static Object dms, ims, callback;
     private static volatile int display = -1;
 
-    private static Object service(String iface, String name) throws Exception {
+    static Object service(String iface, String name) throws Exception {
+        if (Build.VERSION.SDK_INT >= 28) HiddenApiBypass.addHiddenApiExemptions("");
         IBinder b = new ShizukuBinderWrapper(SystemServiceHelper.getSystemService(name));
         return Class.forName(iface + "$Stub").getMethod("asInterface", IBinder.class).invoke(null, b);
     }
 
-    private static Method method(Object o, String name, int params) {
+    static Method method(Object o, String name, int params) {
         for (Method m : o.getClass().getMethods()) if (m.getName().equals(name) && m.getParameterCount() == params) return m;
         throw new IllegalStateException("sem " + name + "/" + params + " neste Android");
     }

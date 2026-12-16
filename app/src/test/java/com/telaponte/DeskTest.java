@@ -39,4 +39,23 @@ public class DeskTest {
         assertEquals(0x808080, Style.mix(0x000000, 0xFFFFFF, 0.5f));
         assertEquals(0x0000FF, Style.mix(0xFF0000, 0x0000FF, 1f));
     }
+    @Test public void redesWifi() {
+        String scan = "    BSSID              Frequency      RSSI           Age(sec)     SSID                                 Flags\n"
+                + "  ae:a7:f1:c0:b2:e2       5765        -97              0,387                                      [WPA2-PSK-CCMP][ESS]\n"
+                + "  78:c5:7d:98:d1:d2       5220        -70              0,130    Wanderson 5G                      [WPA2-PSK-CCMP][RSN-PSK+SAE-CCMP][ESS]\n"
+                + "  38:6b:1c:35:6a:fc       2462        -51              0,130    MERCUSYS_6AFC                     [WPA-PSK-CCMP][ESS]\n"
+                + "  38:6b:1c:35:6a:fd       2462        -80              0,130    MERCUSYS_6AFC                     [WPA-PSK-CCMP][ESS]\n"
+                + "  11:22:33:44:55:66       2412        -60              0,1      Cafe Livre                        [ESS]\n";
+        java.util.List<Wifi.Net> l = Wifi.parseScan(scan);
+        assertEquals(3, l.size());                 // oculta fora, repetida uma vez só
+        assertEquals("MERCUSYS_6AFC", l.get(0).ssid); // mais forte primeiro
+        assertEquals(-51, l.get(0).rssi);
+        assertEquals("Wanderson 5G", l.get(2).ssid);
+        assertEquals(false, l.get(1).secure);      // Cafe Livre é aberta
+        java.util.Map<String, Integer> saved = Wifi.parseSaved("Network Id      SSID                         Security type\n"
+                + "0            ANGELA CUNHA                     wpa2-psk\n6            Wanderson 5G                     wpa3-sae^\n");
+        assertEquals(Integer.valueOf(6), saved.get("Wanderson 5G"));
+        assertEquals(Integer.valueOf(0), saved.get("ANGELA CUNHA"));
+        assertEquals("Wanderson 5G", Wifi.connected("Wifi is enabled\nWifi is connected to \"Wanderson 5G\"\nWifiInfo: x"));
+    }
 }

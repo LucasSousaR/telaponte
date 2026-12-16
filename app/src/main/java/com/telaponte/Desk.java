@@ -287,6 +287,7 @@ final class Desk {
 
         void remove() {
             closePopup();
+            closeFly();
             for (View v : new View[]{menu, bar}) {
                 try { if (v != null) wm.removeView(v); } catch (Exception ignored) {}
             }
@@ -359,16 +360,11 @@ final class Desk {
             b.addView(mid, new LinearLayout.LayoutParams(l ? 0 : ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT, l ? 1 : 0));
 
             LinearLayout right = row(Gravity.END); // bandeja do sistema
-            right.addView(button(R.drawable.ic_volume, 20, v -> app.getSystemService(android.media.AudioManager.class)
-                    .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_SAME,
-                            android.media.AudioManager.FLAG_SHOW_UI)));
-            right.addView(button(R.drawable.ic_notif, 20, v -> {
-                if (access != null) access.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS);
-                else shell("cmd statusbar expand-notifications");
-            }));
-            right.addView(button(R.drawable.ic_wifi, 20, v -> open(new Intent(
-                    android.os.Build.VERSION.SDK_INT >= 29 ? android.provider.Settings.Panel.ACTION_INTERNET_CONNECTIVITY
-                            : android.provider.Settings.ACTION_WIFI_SETTINGS))));
+            // bandeja como a do Windows 11: cada ícone abre o seu painel (do launcher, não do Android)
+            right.addView(button(R.drawable.ic_bluetooth, 20, v -> toggleFly("bt", () -> Panels.bluetooth(this))));
+            right.addView(button(R.drawable.ic_wifi, 20, v -> toggleFly("wifi", () -> Panels.wifi(this))));
+            right.addView(button(R.drawable.ic_volume, 20, v -> toggleFly("vol", () -> Panels.volume(this))));
+            right.addView(button(R.drawable.ic_notif, 20, v -> toggleFly("notif", () -> Panels.notifications(this))));
             battery = new TextView(ui);
             battery.setTextColor(0xFFF2F4F8);
             battery.setTextSize(11);
@@ -383,6 +379,9 @@ final class Desk {
             clock.setGravity(Gravity.END);
             clock.setTextColor(0xFFF2F4F8);
             clock.setTextSize(11);
+            clock.setPadding(px(6), px(2), px(6), px(2));
+            hover(clock);
+            clock.setOnClickListener(v -> toggleFly("cal", () -> Panels.calendar(this)));
             right.addView(clock);
             b.addView(right, new LinearLayout.LayoutParams(l ? ViewGroup.LayoutParams.WRAP_CONTENT : 0, ViewGroup.LayoutParams.MATCH_PARENT, l ? 0 : 1));
             return b;
@@ -484,6 +483,71 @@ final class Desk {
             wm.addView(l, lp);
         }
 
+        View fly; // painel da bandeja aberto
+        String flyKey;
+        long flyClosed;
+
+        /** Clicar de novo no mesmo ícone fecha o painel (o clique fora já fechou: por isso o intervalo). */
+        void toggleFly(String key, Runnable show) {
+            boolean same = key.equals(flyKey) && (fly != null || android.os.SystemClock.uptimeMillis() - flyClosed < 300);
+            closeFly();
+            if (same) { flyKey = null; return; }
+            flyKey = key;
+            show.run();
+        }
+
+        /** Painel no canto de baixo, acima da barra, como os do Windows 11; fecha ao clicar fora ou com Esc. */
+        void flyout(View content, float widthDp, boolean focusable) {
+            closeFly();
+            closePopup();
+            hideMenu();
+            android.widget.FrameLayout box = new android.widget.FrameLayout(ui) {
+                @Override public boolean dispatchKeyEvent(KeyEvent e) {
+                    if (e.getKeyCode() == KeyEvent.KEYCODE_ESCAPE || e.getKeyCode() == KeyEvent.KEYCODE_BACK) { closeFly(); return true; }
+                    return super.dispatchKeyEvent(e);
+                }
+            };
+            box.setPadding(px(16), px(16), px(16), px(14));
+            GradientDrawable bg = round(st.panel() | 0xF0000000, 12);
+            bg.setStroke(Math.max(1, px(1)), 0x22FFFFFF);
+            box.setBackground(bg);
+            box.addView(content);
+            box.setOnTouchListener((v, e) -> {
+                if (e.getAction() == MotionEvent.ACTION_OUTSIDE) closeFly();
+                return false;
+            });
+            WindowManager.LayoutParams lp = overlay(Math.min(px(widthDp), sw - px(16)), ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM | Gravity.END, focusable, type);
+            lp.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+            lp.x = px(8);
+            lp.y = barH + px(8);
+            fly = box;
+            wm.addView(box, lp);
+        }
+
+        void closeFly() {
+            if (fly == null) return;
+            try { wm.removeView(fly); } catch (Exception ignored) {}
+            fly = null;
+            flyClosed = android.os.SystemClock.uptimeMillis();
+            Notifs.changed = null;
+        }
+
+        /** Configurações do launcher numa página, nesta tela. */
+        void settings(int page) {
+            closeFly();
+            SettingsActivity open = SettingsActivity.instance;
+            Intent i = new Intent(app, SettingsActivity.class).putExtra("page", page);
+            if (open != null && open.getDisplay().getDisplayId() != id) {
+                open.finish();
+                main().postDelayed(() -> open(i), 400);
+            } else open(i);
+        }
+
+        void toast(String s) {
+            main().post(() -> android.widget.Toast.makeText(app, s, android.widget.Toast.LENGTH_SHORT).show());
+        }
+
         void closePopup() {
             if (pop == null) return;
             try { wm.removeView(pop); } catch (Exception ignored) {}
@@ -505,13 +569,9 @@ final class Desk {
             open(new Intent(app, HomeActivity.class));
         }
 
-        void features() { // configurações do launcher (com os recursos: espelhar, transmitir, modo desk)
+        void features() { // configurações do launcher
             hideMenu();
-            SettingsActivity open = SettingsActivity.instance;
-            if (open != null && open.getDisplay().getDisplayId() != id) { // aberta na outra tela: fecha lá e abre aqui
-                open.finish();
-                main().postDelayed(() -> open(new Intent(app, SettingsActivity.class)), 400);
-            } else open(new Intent(app, SettingsActivity.class));
+            settings(0);
         }
 
         void open(Intent i) {
@@ -668,6 +728,12 @@ final class Desk {
     private static java.util.Set<String> homes;
 
     private static void shell(String cmd) { new Thread(() -> Shell.sh(cmd)).start(); }
+
+    /** Comando pelo Shizuku fora da thread da tela (painéis da bandeja). */
+    static void sh(String cmd) {
+        if (Shell.ok()) shell(cmd);
+        else android.widget.Toast.makeText(app, "Precisa do Shizuku ativo", android.widget.Toast.LENGTH_SHORT).show();
+    }
 
     /** Launchers instalados: não aparecem como "abertos" na barra. */
     private static java.util.Set<String> homes() {
