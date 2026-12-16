@@ -80,7 +80,7 @@ public class SendService extends Service {
         boolean sharp = intent.getBooleanExtra("sharp", false);
         running = true;
         new Thread(() -> {
-            if (host == null) streamUsb(mp, sharp); else stream(mp, host);
+            if (host == null) streamUsb(mp, sharp, intent.getBooleanExtra("fill", true)); else stream(mp, host);
         }).start();
         return START_NOT_STICKY;
     }
@@ -120,7 +120,7 @@ public class SendService extends Service {
     }
 
     /** Sem rede: este aparelho ligado direto no monitor/adaptador USB MacroSilicon. */
-    private void streamUsb(MediaProjection mp, boolean sharp) {
+    private void streamUsb(MediaProjection mp, boolean sharp, boolean fill) {
         HandlerThread ht = new HandlerThread("usb-frames");
         ht.start();
         UsbMonitor usb = null;
@@ -133,13 +133,20 @@ public class SendService extends Service {
             DisplayMetrics dm = realMetrics();
             UsbMonitor u = usb = new UsbMonitor(um, d, dm.widthPixels, dm.heightPixels, sharp); // modo no formato desta tela
             u.onLost = () -> running = false;
-            ir = ImageReader.newInstance(u.w, u.h, PixelFormat.RGBA_8888, 2);
+            // fill: captura no formato desta tela (sem faixas) e o UsbMonitor estica até o modo do chip
+            int cw = u.w, ch = u.h;
+            if (fill) {
+                float r = (float) Math.max(dm.widthPixels, dm.heightPixels) / Math.min(dm.widthPixels, dm.heightPixels);
+                if (r > (float) u.w / u.h) ch = Math.round(u.w / r) & ~1; else cw = Math.round(u.h * r) & ~1;
+            }
+            Log.i(UsbMonitor.TAG, "captura " + cw + "x" + ch + " → monitor " + u.w + "x" + u.h + (fill ? " (preencher)" : ""));
+            ir = ImageReader.newInstance(cw, ch, PixelFormat.RGBA_8888, 2);
             ir.setOnImageAvailableListener(r -> {
                 Image img = r.acquireLatestImage(); // só gera quadro quando a tela muda
                 if (img != null) { u.submitRgba(img); img.close(); }
             }, new Handler(ht.getLooper()));
             // espelho com faixas pretas automáticas: nada é cortado, e reencaixa ao girar
-            vd = mp.createVirtualDisplay("telaponte-usb", u.w, u.h, realMetrics().densityDpi,
+            vd = mp.createVirtualDisplay("telaponte-usb", cw, ch, dm.densityDpi,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.getSurface(), null, null);
             while (running) Thread.sleep(200);
         } catch (Exception e) {

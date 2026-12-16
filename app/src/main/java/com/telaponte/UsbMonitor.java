@@ -54,6 +54,8 @@ class UsbMonitor {
     private final UsbEndpoint out;
     private final byte[] shown, packet, cur; // cur: quadro UYVY atual montado pelo produtor RGBA
     private byte[] lastRgba;
+    private int[] xmap, ymap;
+    private int mapW, mapH, mapRs;
     private final UsbRequest[] reqs = new UsbRequest[INFLIGHT];
     private final ByteBuffer[] bufs = new ByteBuffer[INFLIGHT];
     private byte[] fill, latest, work;     // produtor escreve em fill; troca com latest; consumidor pega em work
@@ -260,15 +262,26 @@ class UsbMonitor {
     }
 
     /** Captura da própria tela (ImageReader RGBA_8888), para o aparelho ligado direto no monitor. */
-    // Converte só o que mudou desde a captura anterior (a conversão da tela inteira custava ~40 ms/quadro no E19).
+    /**
+     * Captura da própria tela (ImageReader RGBA_8888), para o aparelho ligado direto no monitor.
+     * Converte só o que mudou desde a captura anterior (converter a tela inteira custava ~40 ms/quadro no E19).
+     * Se a captura tiver outro tamanho que o modo do chip, estica (vizinho mais próximo) para preencher.
+     */
     void submitRgba(Image img) {
         Image.Plane pl = img.getPlanes()[0];
         byte[] b = bytes(pl.getBuffer(), 0);
         int rs = pl.getRowStride(), ps = pl.getPixelStride();
-        int cw = Math.min(w, img.getWidth()) & ~1, ch = Math.min(h, img.getHeight()), rowBytes = cw * ps;
-        if (lastRgba == null || lastRgba.length < ch * rs) lastRgba = new byte[ch * rs]; // zeros: alfa 0 ≠ captura → tudo muda
+        int iw = img.getWidth() & ~1, ih = img.getHeight(), rowBytes = iw * ps;
+        if (xmap == null || mapW != iw || mapH != ih || mapRs != rs) {
+            xmap = new int[w];
+            ymap = new int[h];
+            for (int x = 0; x < w; x++) xmap[x] = (int) ((long) x * iw / w) * ps; // deslocamento em bytes
+            for (int y = 0; y < h; y++) ymap[y] = (int) ((long) y * ih / h);
+            mapW = iw; mapH = ih; mapRs = rs;
+            lastRgba = new byte[ih * rs]; // zeros: alfa 0 ≠ captura → tudo muda
+        }
         int top = -1, bot = -1, left = rowBytes, right = -1;
-        for (int y = 0; y < ch; y++) {
+        for (int y = 0; y < ih; y++) {
             int o = y * rs, l = 0, rr = rowBytes - 1;
             while (l < rowBytes && b[o + l] == lastRgba[o + l]) l++;
             if (l == rowBytes) continue;
@@ -279,14 +292,26 @@ class UsbMonitor {
             if (rr > right) right = rr;
         }
         if (top < 0) return; // nada mudou
-        int x0 = (left / ps) & ~1, x1 = Math.min(cw, ((right / ps) | 1) + 1);
-        for (int y = top; y <= bot; y++) {
-            for (int x = x0, i = y * rs + x0 * ps, o = (y * w + x0) * 2; x < x1; x += 2, i += 2 * ps, o += 4)
-                pair(cur, o, b[i] & 255, b[i + 1] & 255, b[i + 2] & 255, b[i + ps] & 255, b[i + ps + 1] & 255, b[i + ps + 2] & 255);
-            System.arraycopy(b, y * rs + x0 * ps, lastRgba, y * rs + x0 * ps, (x1 - x0) * ps);
+        int sx0 = left / ps, sx1 = right / ps + 1;                     // pixels da captura (fim exclusivo)
+        int[] d = scaleRect(sx0, top, sx1, bot + 1, iw, ih, w, h);      // pixels do monitor
+        for (int dy = d[1]; dy < d[3]; dy++) {
+            int base = ymap[dy] * rs;
+            for (int dx = d[0], o = (dy * w + dx) * 2; dx < d[2]; dx += 2, o += 4) {
+                int i = base + xmap[dx], j = base + xmap[dx + 1];
+                pair(cur, o, b[i] & 255, b[i + 1] & 255, b[i + 2] & 255, b[j] & 255, b[j + 1] & 255, b[j + 2] & 255);
+            }
         }
+        for (int y = top; y <= bot; y++)
+            System.arraycopy(b, y * rs + sx0 * ps, lastRgba, y * rs + sx0 * ps, (sx1 - sx0) * ps);
         System.arraycopy(cur, 0, fill, 0, cur.length);
         publish();
+    }
+
+    /** Retângulo da captura (iw x ih) → retângulo do monitor (w x h) que ele afeta; x em pares. */
+    static int[] scaleRect(int x0, int y0, int x1, int y1, int iw, int ih, int w, int h) {
+        int dx1 = (int) (((long) x1 * w + iw - 1) / iw), dy1 = (int) (((long) y1 * h + ih - 1) / ih);
+        return new int[]{(int) ((long) x0 * w / iw) & ~1, (int) ((long) y0 * h / ih),
+                Math.min(w, (dx1 + 1) & ~1), Math.min(h, dy1)};
     }
 
     static void rgbToUyvy(int[] px, byte[] out, int count) {

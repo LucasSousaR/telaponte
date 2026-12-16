@@ -107,6 +107,9 @@ public class MainActivity extends Activity {
         Switch sharp = findViewById(R.id.sharp);
         sharp.setChecked(getPreferences(MODE_PRIVATE).getBoolean("sharp", true));
         sharp.setOnCheckedChangeListener((v, on) -> getPreferences(MODE_PRIVATE).edit().putBoolean("sharp", on).apply());
+        Switch fillSw = findViewById(R.id.fill);
+        fillSw.setChecked(getPreferences(MODE_PRIVATE).getBoolean("fill", true));
+        fillSw.setOnCheckedChangeListener((v, on) -> getPreferences(MODE_PRIVATE).edit().putBoolean("fill", on).apply());
 
         findViewById(R.id.recv).setOnClickListener(v -> startReceiver());
 
@@ -172,7 +175,8 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int req, int result, Intent data) {
         if ((req != REQ_CAPTURE && req != REQ_CAPTURE_USB) || result != RESULT_OK) return;
         Intent i = new Intent(this, SendService.class).putExtra("code", result).putExtra("data", data)
-                .putExtra("sharp", getPreferences(MODE_PRIVATE).getBoolean("sharp", true));
+                .putExtra("sharp", getPreferences(MODE_PRIVATE).getBoolean("sharp", true))
+                .putExtra("fill", getPreferences(MODE_PRIVATE).getBoolean("fill", true));
         if (req == REQ_CAPTURE) i.putExtra("host", ipField.getText().toString().trim()); // sem host = USB local
         startForegroundService(i);
         moveTaskToBack(true); // sai da frente para transmitir o resto do tablet

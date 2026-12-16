@@ -61,4 +61,12 @@ public class UsbMonitorTest {
         assertArrayEquals(new int[]{2, 1, 6, 3}, UsbMonitor.dirtyRect(b, a, w, h));
         assertEquals(4, UsbMonitor.dirtyRect(b, a, w, h)[2] - UsbMonitor.dirtyRect(b, a, w, h)[0]);
     }
+
+    @Test public void retanguloEsticado() {
+        // captura 1728x1080 esticada para 1920x1080: pixel 0..1 vira 0..2; borda direita vai até 1920
+        assertArrayEquals(new int[]{0, 0, 4, 1}, UsbMonitor.scaleRect(0, 0, 2, 1, 1728, 1080, 1920, 1080));
+        assertArrayEquals(new int[]{1918, 1079, 1920, 1080}, UsbMonitor.scaleRect(1727, 1079, 1728, 1080, 1728, 1080, 1920, 1080));
+        // mesmo tamanho: identidade (x alinhado a pares)
+        assertArrayEquals(new int[]{4, 2, 10, 3}, UsbMonitor.scaleRect(5, 2, 9, 3, 100, 50, 100, 50));
+    }
 }
