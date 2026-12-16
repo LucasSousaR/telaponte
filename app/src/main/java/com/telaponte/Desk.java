@@ -121,6 +121,12 @@ final class Desk {
         DisplayManager dm = app.getSystemService(DisplayManager.class);
         mon = new Screen(dm.getDisplay(id), w, h, dpi / 160f, true);
         screens.add(mon);
+        // a mesma área de trabalho do tablet (atalhos), por baixo das janelas do monitor
+        new Thread(() -> {
+            Shell.sh("am start --display " + id + " --windowingMode 1 -n " + app.getPackageName() + "/.MonitorHome");
+            SystemClock.sleep(500);
+            Windows.toBottom("com.telaponte.MonitorHome", id); // tela cheia (sem barra de título) e atrás das janelas
+        }).start();
         Display tablet = dm.getDisplay(Display.DEFAULT_DISPLAY);
 
         wm0 = app.createWindowContext(tablet, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
@@ -479,10 +485,12 @@ final class Desk {
             Map<String, Runnable> m = new java.util.LinkedHashMap<>();
             m.put("Abrir", () -> launch(cn, this, false));
             if (Shell.ok()) m.put("Abrir em tela cheia", () -> launch(cn, this, true));
-            for (Screen o : screens) if (o != this) m.put(o.monitor ? "Abrir no monitor" : "Abrir no tablet", () -> launch(cn, o, false));
+            boolean open = Shell.ok() && running(stacks, id).contains(pkg);
+            for (Screen o : screens) if (o != this) // aberto: launch() leva a janela que já existe para a outra tela
+                m.put((open ? "Mover para o " : "Abrir no ") + (o.monitor ? "monitor" : "tablet"), () -> launch(cn, o, false));
             m.put(pinned().contains(cn) ? "Desafixar da barra" : "Fixar na barra", () -> togglePin(cn));
             m.put(desktop().contains(cn) ? "Remover da área de trabalho" : "Adicionar à área de trabalho", () -> toggleDesktop(cn));
-            if (Shell.ok() && running(stacks, id).contains(pkg)) {
+            if (open) {
                 m.put("Minimizar", () -> new Thread(() -> Windows.minimize(pkg, id)).start());
                 m.put(maxed.containsKey(pkg + "@" + id) ? "Restaurar" : "Maximizar", () -> maximize(pkg, this));
                 m.put("Fechar", () -> close(pkg, id));
@@ -963,8 +971,7 @@ final class Desk {
         }
         if (!had) b.append(cn.flattenToString()).append(';');
         prefs().edit().putString("desktop", b.toString()).apply();
-        HomeActivity h = HomeActivity.instance;
-        if (h != null) h.icons();
+        for (HomeActivity h : new HomeActivity[]{HomeActivity.instance, HomeActivity.monitor}) if (h != null) h.icons();
     }
 
     /** Abre um painel da bandeja na tela {@code display} (as Configurações usam para Wi-Fi e Bluetooth). */
@@ -976,6 +983,11 @@ final class Desk {
     }
 
     static Screen tablet() { return tab; }
+
+    static Screen screenOf(int display) {
+        for (Screen s : screens) if (s.id == display) return s;
+        return null;
+    }
 
     static SharedPreferences prefs() { return app.getSharedPreferences("desk", Context.MODE_PRIVATE); }
 
@@ -1091,11 +1103,23 @@ final class Desk {
         return null;
     }
 
-    /** Fundo do desk no monitor: degradê escuro com brilho, no estilo dos launchers desktop. */
-    static int[] wallpaper(int w, int h) {
+    /** Fundo do desk no monitor: o mesmo papel de parede do tablet (recortado no centro); sem ele, um degradê. */
+    static int[] wallpaper(Context ctx, int w, int h) {
+        if (app == null) app = ctx.getApplicationContext();
         android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
         android.graphics.Canvas c = new android.graphics.Canvas(b);
-        android.graphics.Paint p = new android.graphics.Paint();
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
+        android.graphics.Bitmap sys = systemWallpaper();
+        if (sys != null) {
+            float k = Math.max(w / (float) sys.getWidth(), h / (float) sys.getHeight()); // cobre a tela toda
+            float sw = sys.getWidth() * k, sh = sys.getHeight() * k;
+            c.drawBitmap(sys, null, new android.graphics.RectF((w - sw) / 2, (h - sh) / 2, (w + sw) / 2, (h + sh) / 2), p);
+            sys.recycle();
+            int[] px = new int[w * h];
+            b.getPixels(px, 0, w, 0, 0, w, h);
+            b.recycle();
+            return px;
+        }
         p.setShader(new android.graphics.LinearGradient(0, 0, w, h, 0xFF0B1230, 0xFF2A1250, android.graphics.Shader.TileMode.CLAMP));
         c.drawRect(0, 0, w, h, p);
         p.setShader(new android.graphics.RadialGradient(w * 0.72f, h * 0.35f, h * 0.8f, 0x664F7CFF, 0x004F7CFF, android.graphics.Shader.TileMode.CLAMP));
@@ -1106,6 +1130,32 @@ final class Desk {
         b.getPixels(px, 0, w, 0, 0, w, h);
         b.recycle();
         return px;
+    }
+
+    /**
+     * Papel de parede do Android, lido com o shell (que tem READ_WALLPAPER_INTERNAL; o app não pode ler).
+     * IWallpaperManager.getWallpaperWithFeature(pacote, feature, callback, FLAG_SYSTEM, params, usuário, recortado).
+     */
+    static android.graphics.Bitmap systemWallpaper() {
+        try {
+            Object wp = Shell.service("android.app.IWallpaperManager", "wallpaper");
+            Object fd = Shell.method(wp, "getWallpaperWithFeature", 7)
+                    .invoke(wp, "com.android.shell", null, null, 1, new android.os.Bundle(), 0, true);
+            if (fd == null) return builtInWallpaper(); // sem arquivo: o tablet está com o papel de parede de fábrica
+            try (android.os.ParcelFileDescriptor pfd = (android.os.ParcelFileDescriptor) fd) {
+                return android.graphics.BitmapFactory.decodeFileDescriptor(pfd.getFileDescriptor());
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "papel de parede do sistema", e);
+            return null;
+        }
+    }
+
+    /** Papel de parede de fábrica (o app pode ler sem permissão). */
+    private static android.graphics.Bitmap builtInWallpaper() {
+        android.graphics.drawable.Drawable d = android.app.WallpaperManager.getInstance(app).getBuiltInDrawable();
+        if (d instanceof android.graphics.drawable.BitmapDrawable) return ((android.graphics.drawable.BitmapDrawable) d).getBitmap();
+        return null;
     }
 
     // ---------- ponteiro do Android no monitor (como o DroidX) ----------
@@ -1122,7 +1172,11 @@ final class Desk {
         if (d < 0) return;
         Shell.sh("settings put global " + FORCE + " " + (monitor ? 1 : 0));
         SystemClock.sleep(60); // o sistema lê a opção num observador próprio
-        if (!nudge()) Shell.sh("wm size " + w + "x" + (h - 1) + " -d " + d + "; wm size reset -d " + d); // jeito antigo: pisca
+        int want = monitor ? d : Display.DEFAULT_DISPLAY;
+        if (!nudge() || pointerDisplay() != want) { // a tela invisível não bastou: jeito antigo (pisca)
+            Shell.sh("wm size " + w + "x" + (h - 1) + " -d " + d + "; wm size reset -d " + d);
+            Log.i(TAG, "ponteiro pelo jeito antigo");
+        }
         Log.i(TAG, "mouse no " + (monitor ? "monitor" : "tablet"));
     }
 
@@ -1131,6 +1185,12 @@ final class Desk {
      * tela invisível de 1x1 (o sistema recalcula a cada tela que entra ou sai). Antes, mudar 1 px na resolução do
      * monitor fazia ele piscar.
      */
+    /** Tela onde o sistema pôs o ponteiro agora (-1 se não deu para ler). */
+    private static int pointerDisplay() {
+        java.util.regex.Matcher m = Pattern.compile("Pointer Display ID: (-?\\d+)").matcher(Shell.sh("dumpsys input"));
+        return m.find() ? Integer.parseInt(m.group(1)) : -1;
+    }
+
     private static boolean nudge() {
         try {
             android.media.ImageReader r = android.media.ImageReader.newInstance(1, 1, PixelFormat.RGBA_8888, 1);

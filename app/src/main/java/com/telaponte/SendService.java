@@ -190,7 +190,7 @@ public class SendService extends Service {
                 w = usb.w;
                 h = usb.h;
             }
-            int[] wall = Desk.wallpaper(w, h);
+            int[] wall = Desk.wallpaper(this, w, h);
             if (usb != null) usb.wallpaper = wall;
             UsbMonitor u = usb;
             File dbg = new File(getFilesDir(), "desk.png");

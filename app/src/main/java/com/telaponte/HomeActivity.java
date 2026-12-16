@@ -25,13 +25,14 @@ import android.widget.Toast;
  */
 public class HomeActivity extends Activity {
     static HomeActivity instance; // o menu "Adicionar à área de trabalho" redesenha os ícones
+    static MonitorHome monitor;   // a do monitor também
 
     private FrameLayout root;
     private float d;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        instance = this;
+        if (this instanceof MonitorHome) monitor = (MonitorHome) this; else instance = this;
         d = getResources().getDisplayMetrics().density;
         root = new FrameLayout(this);
         registerForContextMenu(root); // botão direito (ou segurar) no fundo: menu da área de trabalho
@@ -46,10 +47,18 @@ public class HomeActivity extends Activity {
     @Override protected void onDestroy() {
         super.onDestroy();
         if (instance == this) instance = null;
+        if (monitor == this) monitor = null;
+    }
+
+    /** Tela do desk onde esta área de trabalho está (o tablet ou o monitor). */
+    Desk.Screen screen() {
+        Desk.Screen s = Desk.screenOf(getDisplay().getDisplayId());
+        return s != null ? s : Desk.tablet();
     }
 
     @Override protected void onResume() {
         super.onResume();
+        if (this instanceof MonitorHome) { icons(); return; } // no monitor a barra é do desk
         if (!Settings.canDrawOverlays(this)) {
             if (Shell.ok()) { // com Shizuku dá para liberar sozinho
                 new Thread(() -> {
@@ -171,7 +180,7 @@ public class HomeActivity extends Activity {
                     x.removeCallbacks(hold);
                     x.setAlpha(1f);
                     if (moved[0]) snap(x, st[2], st[3]);
-                    else if (!menu[0] && (e.getButtonState() & MotionEvent.BUTTON_SECONDARY) == 0) Desk.launch(cn, Desk.tablet());
+                    else if (!menu[0] && (e.getButtonState() & MotionEvent.BUTTON_SECONDARY) == 0) Desk.launch(cn, screen());
                     return true;
                 case MotionEvent.ACTION_CANCEL:
                     x.removeCallbacks(hold);
@@ -210,8 +219,8 @@ public class HomeActivity extends Activity {
 
     private void menu(View v, ComponentName cn) {
         PopupMenu m = new PopupMenu(this, v);
-        m.getMenu().add("Abrir").setOnMenuItemClickListener(i -> { Desk.launch(cn, Desk.tablet()); return true; });
-        m.getMenu().add("Abrir em tela cheia").setOnMenuItemClickListener(i -> { Desk.launch(cn, Desk.tablet(), true); return true; });
+        m.getMenu().add("Abrir").setOnMenuItemClickListener(i -> { Desk.launch(cn, screen()); return true; });
+        m.getMenu().add("Abrir em tela cheia").setOnMenuItemClickListener(i -> { Desk.launch(cn, screen(), true); return true; });
         m.getMenu().add("Remover da área de trabalho").setOnMenuItemClickListener(i -> { Desk.toggleDesktop(cn); return true; });
         m.show();
     }
@@ -219,8 +228,8 @@ public class HomeActivity extends Activity {
     // ---------- menu da área de trabalho ----------
 
     @Override public void onCreateContextMenu(android.view.ContextMenu m, View v, android.view.ContextMenu.ContextMenuInfo info) {
-        m.add("Aplicativos").setOnMenuItemClickListener(i -> { Desk.toggleTabletMenu(); return true; });
-        m.add("Adicionar atalho (botão direito num app da gaveta)").setOnMenuItemClickListener(i -> { Desk.toggleTabletMenu(); return true; });
+        m.add("Aplicativos").setOnMenuItemClickListener(i -> { screen().toggleMenu(); return true; });
+        m.add("Adicionar atalho (botão direito num app da gaveta)").setOnMenuItemClickListener(i -> { screen().toggleMenu(); return true; });
         m.add("Organizar ícones").setOnMenuItemClickListener(i -> {
             Desk.prefs().edit().putString("desktop", Desk.prefs().getString("desktop", "").replaceAll("@[0-9]+,[0-9]+", "")).apply();
             icons();

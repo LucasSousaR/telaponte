@@ -106,6 +106,8 @@ final class Windows {
             return false;
         }
     }
+    static boolean toBottom(String pkg, int display) { return apply(pkg, display, FULLSCREEN, null, false); }
+
     /** Manda para trás do papel de parede: some da tela, mas continua na barra de tarefas. */
     static boolean minimize(String pkg, int display) { return apply(pkg, display, 0, null, false); }
 }

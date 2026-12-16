@@ -63,6 +63,16 @@
                 android:resource="@xml/usb_devices" />
         </activity>
         <!-- launcher do tablet (pode ser o padrão do sistema) -->
+        <activity android:name=".MonitorHome" android:exported="true" android:label="TelaPonte"
+            android:excludeFromRecents="true" android:stateNotNeeded="true" android:theme="@style/MonitorHome"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|density">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.SECONDARY_HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <activity android:name=".HomeActivity" android:exported="true" android:label="TelaPonte"
             android:launchMode="singleTask" android:stateNotNeeded="true" android:excludeFromRecents="true"
             android:theme="@style/Home" android:resumeWhilePausing="true"
